@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  ImageBackground,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,8 +27,9 @@ import {
 import { formatDateKey } from '../utils/date';
 import { computeTripBudgetIntelligence } from '../utils/tripAnalytics';
 import { EXPENSE_CATEGORY_LABELS, PACKING_CATEGORY_LABELS } from '../utils/tripDefaults';
+import { getCategoryPhoto, getDestinationPhoto } from '../utils/travelPhotos';
 import { AppTab, TripSwitcherBar } from '../components/TripSwitcherBar';
-import { Button, Card, ProgressBar, SectionHeader } from '../components/ui/Primitives';
+import { Button, ProgressBar } from '../components/ui/Primitives';
 import { Icon } from '../components/ui/Icons';
 
 const EXPENSE_CATS: ExpenseCategory[] = [
@@ -48,6 +51,15 @@ const PACKING_CATS: PackingCategory[] = [
   'etc',
 ];
 
+const PACKING_EMOJI: Record<PackingCategory, string> = {
+  docs: '🛂',
+  electronics: '🔌',
+  clothes: '👕',
+  toiletries: '🧴',
+  medicine: '💊',
+  etc: '🎒',
+};
+
 const PAY_METHODS: Array<{ id: PaymentMethod; label: string }> = [
   { id: 'card', label: '카드' },
   { id: 'cash', label: '현금' },
@@ -68,13 +80,12 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     addPackingItemsBatch,
     togglePackingItem,
     deletePackingItem,
-    setTripStage,
   } = useApp();
 
   const [subTab, setSubTab] = useState<'expenses' | 'packing'>('expenses');
-  const [rateNotice, setRateNotice] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<null | 'addExpense' | 'addPacking'>(null);
 
-  // Expense input
+  // Expense sheet state
   const [expTitle, setExpTitle] = useState('');
   const [expAmount, setExpAmount] = useState('');
   const [expCategory, setExpCategory] = useState<ExpenseCategory>('food');
@@ -84,12 +95,10 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     activeTrip.companions.length > 0 ? activeTrip.companions : ['나']
   );
   const [expPayMethod, setExpPayMethod] = useState<PaymentMethod>('card');
-  const [showExpOptions, setShowExpOptions] = useState(false);
   const [receiptUri, setReceiptUri] = useState<string | undefined>(undefined);
   const [scanningReceipt, setScanningReceipt] = useState(false);
-  const [receiptMsg, setReceiptMsg] = useState<string | null>(null);
 
-  // Packing input & filter
+  // Packing state
   const [packFilter, setPackFilter] = useState<'all' | 'unpacked' | 'essential'>('all');
   const [packName, setPackName] = useState('');
   const [packCategory, setPackCategory] = useState<PackingCategory>('etc');
@@ -100,22 +109,16 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     () => computeBudgetSummary(activeTrip.expenses, activeTrip.totalBudgetKRW),
     [activeTrip.expenses, activeTrip.totalBudgetKRW]
   );
-
   const pace = useMemo(() => computeTripBudgetIntelligence(activeTrip), [activeTrip]);
-
-  const toggleSplitMember = (name: string) => {
-    setExpSplitAmong((prev) => {
-      const has = prev.includes(name);
-      if (has && prev.length === 1) return prev;
-      return has ? prev.filter((m) => m !== name) : [...prev, name];
-    });
-  };
+  const heroPhoto = useMemo(
+    () => getDestinationPhoto(activeTrip.destination, activeTrip.country),
+    [activeTrip.destination, activeTrip.country]
+  );
 
   const packedCount = useMemo(
     () => activeTrip.packingList.filter((p) => p.packed).length,
     [activeTrip.packingList]
   );
-
   const uncheckedEssentials = useMemo(
     () => activeTrip.packingList.filter((p) => p.essential && !p.packed).length,
     [activeTrip.packingList]
@@ -134,30 +137,27 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     return num > 0 ? convertToKRW(num, effectiveRate) : 0;
   }, [expAmount, effectiveRate]);
 
-  const handleRefreshRate = async () => {
-    const res = await refreshExchangeRates(true);
-    setRateNotice(res.message);
+  const toggleSplitMember = (name: string) => {
+    setExpSplitAmong((prev) => {
+      const has = prev.includes(name);
+      if (has && prev.length === 1) return prev;
+      return has ? prev.filter((m) => m !== name) : [...prev, name];
+    });
   };
 
-  const handlePickReceipt = async (useCamera: boolean) => {
+  const handleScanReceipt = async () => {
     try {
-      const perm = useCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('권한 필요', '영수증 인식을 위해 카메라/앨범 권한을 허용해주세요.');
+        Alert.alert('권한 필요', '영수증 인식을 위해 앨범 권한을 허용해주세요.');
         return;
       }
-
-      const result = useCamera
-        ? await ImagePicker.launchCameraAsync({ quality: 0.7 })
-        : await ImagePicker.launchImageLibraryAsync({ quality: 0.7 });
-
+      const result = await ImagePicker.launchImageLibraryAsync({ quality: 0.7 });
       if (result.canceled || !result.assets?.[0]?.uri) return;
       const uri = result.assets[0].uri;
       setReceiptUri(uri);
       setScanningReceipt(true);
-      setReceiptMsg(null);
+      setSheet('addExpense');
 
       const parsed = await parseReceiptWithAI({
         config: aiConfig,
@@ -170,11 +170,8 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
       setExpCategory(parsed.category);
       if (parsed.amountOriginal > 0) setExpAmount(String(parsed.amountOriginal));
       if (parsed.currency) setExpCurrency(parsed.currency);
-      setReceiptMsg(
-        parsed.isDemo ? '체험 모드 자동 입력 완료 · 확인 후 저장하세요.' : '영수증 인식 완료 · 확인 후 저장하세요.'
-      );
     } catch (err) {
-      setReceiptMsg(err instanceof Error ? err.message : '영수증 분석에 실패했습니다.');
+      Alert.alert('인식 실패', err instanceof Error ? err.message : '영수증을 읽지 못했어요.');
     } finally {
       setScanningReceipt(false);
     }
@@ -183,7 +180,7 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
   const handleAddExpense = () => {
     const rawNum = Number(expAmount.replace(/,/g, ''));
     if (!expTitle.trim() || !Number.isFinite(rawNum) || rawNum <= 0) {
-      Alert.alert('입력 필요', '지출 항목과 금액을 입력해주세요.');
+      Alert.alert('입력 필요', '항목과 금액을 입력해주세요.');
       return;
     }
     const amountKRW = convertToKRW(rawNum, effectiveRate);
@@ -212,7 +209,7 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     setExpTitle('');
     setExpAmount('');
     setReceiptUri(undefined);
-    setReceiptMsg(null);
+    setSheet(null);
   };
 
   const handleGeneratePacking = async () => {
@@ -225,8 +222,6 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
         persona: activePersona,
       });
       addPackingItemsBatch(res.items);
-    } catch (err) {
-      Alert.alert('추천 실패', err instanceof Error ? err.message : '준비물 생성에 실패했습니다.');
     } finally {
       setGeneratingPack(false);
     }
@@ -243,7 +238,18 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     });
     setPackName('');
     setPackEssential(false);
+    setSheet(null);
   };
+
+  const filteredPacking = useMemo(
+    () =>
+      activeTrip.packingList.filter((p) => {
+        if (packFilter === 'unpacked') return !p.packed;
+        if (packFilter === 'essential') return Boolean(p.essential);
+        return true;
+      }),
+    [activeTrip.packingList, packFilter]
+  );
 
   return (
     <View style={styles.root}>
@@ -254,416 +260,395 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {/* Clean Hero Budget + 1-Line Live Exchange Rate */}
-        <Card style={{ paddingBottom: 0 }}>
-          <View style={styles.heroRow}>
-            <View>
-              <Text style={styles.heroLabel}>지금까지 쓴 금액</Text>
-              <Text style={styles.heroAmount}>{formatKRW(budget.totalSpentKRW)}</Text>
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={styles.heroLabel}>남은 예산</Text>
-              <Text
-                style={[
-                  styles.heroRemain,
-                  { color: budget.overBudget ? colors.danger : colors.success },
-                ]}
-              >
+        {/* Visual Wallet Hero */}
+        <View style={styles.topSection}>
+          <ImageBackground
+            source={{ uri: heroPhoto }}
+            style={styles.walletCard}
+            imageStyle={{ borderRadius: 22 }}
+          >
+            <View style={styles.walletScrim}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.walletLabel}>남은 여행 예산</Text>
+                {activeTrip.currency !== 'KRW' ? (
+                  <Pressable
+                    onPress={() => refreshExchangeRates(true)}
+                    disabled={isRefreshingRates}
+                    style={styles.ratePill}
+                    hitSlop={6}
+                  >
+                    <Text style={styles.ratePillText}>
+                      {isRefreshingRates
+                        ? '환율 갱신...'
+                        : `1 ${activeTrip.currency} = ${activeTrip.exchangeRateToKRW}원 ↻`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <Text style={styles.walletBig}>
                 {budget.remainingKRW < 0 ? '-' : ''}
                 {formatKRW(Math.abs(budget.remainingKRW))}
               </Text>
+
+              <View style={{ gap: 6 }}>
+                <ProgressBar
+                  value={budget.totalSpentKRW}
+                  max={Math.max(1, activeTrip.totalBudgetKRW)}
+                  color={budget.overBudget ? colors.danger : colors.white}
+                  height={4}
+                />
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <Text style={styles.walletSub}>
+                    총 지출 {formatKRW(budget.totalSpentKRW)}
+                  </Text>
+                  <Text style={styles.walletSub}>
+                    하루 권장 {formatKRW(pace.dailyAllowanceKRW)}
+                  </Text>
+                </View>
+              </View>
             </View>
-          </View>
+          </ImageBackground>
 
-          <ProgressBar
-            value={budget.totalSpentKRW}
-            max={Math.max(1, activeTrip.totalBudgetKRW)}
-            color={budget.overBudget ? colors.danger : colors.primary}
-            height={3}
-          />
-
-          <View style={styles.paceLine}>
-            <Text style={styles.paceText}>오늘 지출 {formatKRW(pace.todaySpentKRW)}</Text>
-            <Text style={styles.paceAllowance}>
-              남은 {pace.remainingDays}일 · 하루 권장 {formatKRW(pace.dailyAllowanceKRW)}
-            </Text>
-          </View>
-
-          {activeTrip.currency !== 'KRW' ? (
-            <View style={styles.rateLine}>
-              <Text style={styles.rateText}>
-                1 {activeTrip.currency} = {activeTrip.exchangeRateToKRW}원 ·{' '}
-                {formatRateTimestamp(
-                  activeTrip.exchangeRateUpdatedAt ?? state.exchangeRateCache?.updatedAt
-                )}
+          {/* 2 Big Friendly Action Buttons */}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable
+              onPress={() => {
+                setExpCurrency(activeTrip.currency);
+                setSheet('addExpense');
+              }}
+              style={[styles.bigBtn, { backgroundColor: colors.primary }]}
+            >
+              <Icon name="plus" size={18} color={colors.white} />
+              <Text style={styles.bigBtnText}>지출 쓰기</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleScanReceipt}
+              style={[styles.bigBtn, { backgroundColor: colors.surfaceSheet }]}
+            >
+              <Icon name="camera" size={18} color={colors.white} />
+              <Text style={styles.bigBtnText}>
+                {scanningReceipt ? '읽는 중...' : '영수증 스캔'}
               </Text>
-              <Pressable onPress={handleRefreshRate} disabled={isRefreshingRates} hitSlop={8}>
-                <Text style={styles.rateRefresh}>
-                  {isRefreshingRates ? '갱신 중...' : '환율 갱신'}
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-          {rateNotice ? <Text style={styles.rateNotice}>{rateNotice}</Text> : null}
+            </Pressable>
+          </View>
 
-          {/* Instagram-clean underline sub-tabs */}
-          <View style={styles.subTabBar}>
+          {/* Clean 2-Tab Switch */}
+          <View style={styles.segBar}>
             <Pressable
               onPress={() => setSubTab('expenses')}
-              style={[styles.subTab, subTab === 'expenses' && styles.subTabActive]}
+              style={[styles.segBtn, subTab === 'expenses' && styles.segBtnActive]}
             >
-              <Text style={[styles.subTabText, subTab === 'expenses' && styles.subTabTextActive]}>
-                실시간 비용 ({activeTrip.expenses.length})
+              <Text style={[styles.segText, subTab === 'expenses' && styles.segTextActive]}>
+                지출 내역 ({activeTrip.expenses.length})
               </Text>
             </Pressable>
             <Pressable
               onPress={() => setSubTab('packing')}
-              style={[styles.subTab, subTab === 'packing' && styles.subTabActive]}
+              style={[styles.segBtn, subTab === 'packing' && styles.segBtnActive]}
             >
-              <Text style={[styles.subTabText, subTab === 'packing' && styles.subTabTextActive]}>
-                준비물 체크 ({packedCount}/{activeTrip.packingList.length})
+              <Text style={[styles.segText, subTab === 'packing' && styles.segTextActive]}>
+                준비물 ({packedCount}/{activeTrip.packingList.length})
               </Text>
             </Pressable>
           </View>
-        </Card>
+        </View>
 
         {subTab === 'expenses' ? (
-          <>
-            {/* Minimal Quick Expense Input */}
-            <Card>
-              <SectionHeader
-                title="지출 빠른 기록"
-                right={
-                  <View style={{ flexDirection: 'row', gap: 12 }}>
-                    <Pressable onPress={() => handlePickReceipt(true)} hitSlop={6}>
-                      <Text style={styles.linkText}>
-                        {scanningReceipt ? '인식 중...' : '영수증 촬영'}
-                      </Text>
-                    </Pressable>
-                    <Pressable onPress={() => handlePickReceipt(false)} hitSlop={6}>
-                      <Text style={styles.mutedLink}>앨범</Text>
-                    </Pressable>
-                  </View>
-                }
-              />
-
-              {receiptUri ? (
-                <View style={styles.receiptRow}>
-                  <Image source={{ uri: receiptUri }} style={styles.receiptThumb} />
-                  <Text style={styles.receiptMsg} numberOfLines={2}>
-                    {receiptMsg || '영수증 첨부됨'}
-                  </Text>
-                  <Pressable onPress={() => setReceiptUri(undefined)} hitSlop={8}>
-                    <Icon name="close" size={16} color={colors.textMuted} />
-                  </Pressable>
-                </View>
-              ) : receiptMsg ? (
-                <Text style={[styles.receiptMsg, { marginBottom: 8 }]}>{receiptMsg}</Text>
-              ) : null}
-
-              <View style={{ gap: 8 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <TextInput
-                    value={expTitle}
-                    onChangeText={setExpTitle}
-                    placeholder="항목 (예: 라멘, 택시)"
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.input, { flex: 1.2 }]}
+          <View style={styles.feedList}>
+            {activeTrip.expenses.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyTitle}>아직 지출 기록이 없어요</Text>
+                <Text style={styles.emptySub}>위 ‘지출 쓰기’나 ‘영수증 스캔’으로 바로 적어보세요</Text>
+              </View>
+            ) : (
+              activeTrip.expenses.map((e) => (
+                <View key={e.id} style={styles.feedCard}>
+                  <Image
+                    source={{ uri: e.receiptImageUri || getCategoryPhoto(e.category) }}
+                    style={styles.feedThumb}
                   />
-                  <TextInput
-                    value={expAmount}
-                    onChangeText={setExpAmount}
-                    placeholder={`금액 (${expCurrency})`}
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="decimal-pad"
-                    style={[styles.input, { flex: 1 }]}
-                  />
-                  <Pressable
-                    onPress={() =>
-                      setExpCurrency((prev) =>
-                        prev === activeTrip.currency ? 'KRW' : activeTrip.currency
-                      )
-                    }
-                    style={styles.curBtn}
-                  >
-                    <Text style={styles.curBtnText}>{expCurrency}</Text>
-                  </Pressable>
-                </View>
-
-                {previewKRW > 0 && expCurrency !== 'KRW' ? (
-                  <Text style={styles.krwHint}>≈ {formatKRW(previewKRW)}</Text>
-                ) : null}
-
-                <View style={styles.quickActionRow}>
-                  <Pressable
-                    onPress={() => setShowExpOptions((v) => !v)}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-                  >
-                    <Text style={styles.mutedLink}>
-                      {EXPENSE_CATEGORY_LABELS[expCategory]} · {expPaidBy} ·{' '}
-                      {PAY_METHODS.find((m) => m.id === expPayMethod)?.label}
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.feedTitle} numberOfLines={1}>
+                      {e.title}
                     </Text>
-                    <Icon
-                      name={showExpOptions ? 'chevronUp' : 'chevronDown'}
-                      size={14}
-                      color={colors.textMuted}
-                    />
-                  </Pressable>
-                  <Button title="기록" size="sm" onPress={handleAddExpense} />
-                </View>
-
-                {showExpOptions ? (
-                  <View style={styles.optionsBox}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        {EXPENSE_CATS.map((c) => {
-                          const active = expCategory === c;
-                          return (
-                            <Pressable
-                              key={c}
-                              onPress={() => setExpCategory(c)}
-                              style={[styles.pill, active && styles.pillActive]}
-                            >
-                              <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                                {EXPENSE_CATEGORY_LABELS[c]}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </ScrollView>
-
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, flex: 1 }}>
-                        {(activeTrip.companions.length > 0 ? activeTrip.companions : ['나']).map(
-                          (person) => {
-                            const active = expPaidBy === person;
-                            return (
-                              <Pressable
-                                key={person}
-                                onPress={() => setExpPaidBy(person)}
-                                style={[styles.pill, active && styles.pillActive]}
-                              >
-                                <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                                  결제: {person}
-                                </Text>
-                              </Pressable>
-                            );
-                          }
-                        )}
-                      </View>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        {PAY_METHODS.map((pm) => {
-                          const active = expPayMethod === pm.id;
-                          return (
-                            <Pressable
-                              key={pm.id}
-                              onPress={() => setExpPayMethod(pm.id)}
-                              style={[styles.pill, active && styles.pillActive]}
-                            >
-                              <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                                {pm.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-
-                    {activeTrip.companions.length > 1 ? (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                        <Text style={styles.rateText}>정산 분배:</Text>
-                        {activeTrip.companions.map((person) => {
-                          const active = expSplitAmong.includes(person);
-                          return (
-                            <Pressable
-                              key={`split_${person}`}
-                              onPress={() => toggleSplitMember(person)}
-                              style={[styles.pill, active && styles.pillActive]}
-                            >
-                              <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                                {person}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                    <Text style={styles.feedSub}>
+                      {EXPENSE_CATEGORY_LABELS[e.category]} · {e.paidBy} 결제
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', marginRight: 6 }}>
+                    <Text style={styles.feedAmt}>{formatKRW(e.amountKRW)}</Text>
+                    {e.currency !== 'KRW' ? (
+                      <Text style={styles.feedOrig}>
+                        {formatCurrency(e.amountOriginal, e.currency)}
+                      </Text>
                     ) : null}
                   </View>
-                ) : null}
-              </View>
-            </Card>
-
-            {/* Clean Expense List */}
-            <Card style={{ borderBottomWidth: 0 }}>
-              {activeTrip.expenses.length === 0 ? (
-                <Text style={styles.emptyText}>아직 기록된 지출이 없어요.</Text>
-              ) : (
-                <View>
-                  {activeTrip.expenses.map((e, idx) => (
-                    <View
-                      key={e.id}
-                      style={[styles.listRow, idx > 0 && styles.listRowBorder]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.rowTitle}>{e.title}</Text>
-                        <Text style={styles.rowMeta}>
-                          {EXPENSE_CATEGORY_LABELS[e.category]} · 결제 {e.paidBy} · {e.date}
-                        </Text>
-                      </View>
-                      <View style={{ alignItems: 'flex-end', marginRight: 10 }}>
-                        <Text style={styles.expKRW}>{formatKRW(e.amountKRW)}</Text>
-                        {e.currency !== 'KRW' ? (
-                          <Text style={styles.expOrig}>
-                            {formatCurrency(e.amountOriginal, e.currency)}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <Pressable onPress={() => deleteExpense(e.id)} hitSlop={8}>
-                        <Icon name="trash" size={14} color={colors.textMuted} />
-                      </Pressable>
-                    </View>
-                  ))}
+                  <Pressable onPress={() => deleteExpense(e.id)} hitSlop={8}>
+                    <Icon name="trash" size={15} color={colors.textMuted} />
+                  </Pressable>
                 </View>
-              )}
-
-              <Button
-                title="다음 단계 · 4. 정산 · 사진 정리"
-                variant="secondary"
-                onPress={() => {
-                  setTripStage('done');
-                  onNavigate('done');
-                }}
-                style={{ marginTop: spacing.lg }}
-              />
-            </Card>
-          </>
+              ))
+            )}
+          </View>
         ) : (
-          /* Clean Packing Checklist */
-          <Card style={{ borderBottomWidth: 0 }}>
-            <SectionHeader
-              title={
-                uncheckedEssentials > 0
-                  ? `필수 준비물 ${uncheckedEssentials}개 남았어요`
-                  : '필수 준비물 모두 챙겼어요'
-              }
-              subtitle={`전체 ${packedCount}/${activeTrip.packingList.length}개 완료`}
-              right={
-                <Pressable onPress={handleGeneratePacking} disabled={generatingPack} hitSlop={6}>
-                  <Text style={styles.linkText}>
-                    {generatingPack ? '추천 중...' : 'AI 추천 추가'}
-                  </Text>
-                </Pressable>
-              }
-            />
-
-            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-              <TextInput
-                value={packName}
-                onChangeText={setPackName}
-                placeholder="준비물 추가 (예: 선글라스, 목베개)"
-                placeholderTextColor={colors.textMuted}
-                onSubmitEditing={handleAddPacking}
-                style={[styles.input, { flex: 1 }]}
-              />
-              <Pressable
-                onPress={() => setPackEssential((v) => !v)}
-                style={[styles.essBtn, packEssential && styles.essBtnOn]}
-              >
-                <Text style={[styles.essText, packEssential && { color: colors.danger }]}>필수</Text>
-              </Pressable>
-              <Button title="추가" size="sm" onPress={handleAddPacking} />
-            </View>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+          <View style={styles.feedList}>
+            {/* Packing filter & quick buttons */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <View style={{ flexDirection: 'row', gap: 6 }}>
-                {PACKING_CATS.map((c) => {
-                  const active = packCategory === c;
-                  return (
-                    <Pressable
-                      key={c}
-                      onPress={() => setPackCategory(c)}
-                      style={[styles.pill, active && styles.pillActive]}
-                    >
-                      <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                        {PACKING_CATEGORY_LABELS[c]}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </ScrollView>
-
-            <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
-              {(
-                [
-                  ['all', '전체'],
-                  ['unpacked', '미체크만'],
-                  ['essential', '필수만'],
-                ] as const
-              ).map(([id, label]) => {
-                const active = packFilter === id;
-                return (
+                {(
+                  [
+                    ['all', '전체'],
+                    ['unpacked', '미체크'],
+                    ['essential', `필수${uncheckedEssentials > 0 ? ` ${uncheckedEssentials}` : ''}`],
+                  ] as const
+                ).map(([id, label]) => (
                   <Pressable
                     key={id}
                     onPress={() => setPackFilter(id)}
-                    style={[styles.pill, active && styles.pillActive]}
+                    style={[styles.chip, packFilter === id && styles.chipActive]}
                   >
-                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
+                    <Text style={[styles.chipText, packFilter === id && styles.chipTextActive]}>
+                      {label}
+                    </Text>
                   </Pressable>
-                );
-              })}
+                ))}
+              </View>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <Pressable onPress={handleGeneratePacking} disabled={generatingPack} hitSlop={6}>
+                  <Text style={styles.linkText}>{generatingPack ? '...' : 'AI 추천'}</Text>
+                </Pressable>
+                <Pressable onPress={() => setSheet('addPacking')} hitSlop={6}>
+                  <Text style={styles.linkText}>+ 추가</Text>
+                </Pressable>
+              </View>
             </View>
 
-            {PACKING_CATS.map((cat) => {
-              const items = activeTrip.packingList.filter((p) => {
-                if (p.category !== cat) return false;
-                if (packFilter === 'unpacked') return !p.packed;
-                if (packFilter === 'essential') return Boolean(p.essential);
-                return true;
-              });
-              if (items.length === 0) return null;
-              return (
-                <View key={cat} style={{ marginTop: 12 }}>
-                  <Text style={styles.groupHeading}>{PACKING_CATEGORY_LABELS[cat]}</Text>
-                  {items.map((item, idx) => (
-                    <View
-                      key={item.id}
-                      style={[styles.packRow, idx > 0 && styles.listRowBorder]}
-                    >
-                      <Pressable
-                        onPress={() => togglePackingItem(item.id)}
-                        style={styles.packCheckArea}
-                      >
-                        <View style={[styles.checkCircle, item.packed && styles.checkCircleOn]}>
-                          {item.packed ? <Icon name="check" size={12} color={colors.white} /> : null}
-                        </View>
-                        <Text
-                          style={[
-                            styles.packName,
-                            item.packed && {
-                              textDecorationLine: 'line-through',
-                              color: colors.textMuted,
-                            },
-                          ]}
-                        >
-                          {item.name}
-                        </Text>
-                        {item.essential && !item.packed ? (
-                          <Text style={styles.essTag}>필수</Text>
-                        ) : null}
-                      </Pressable>
-                      <Pressable onPress={() => deletePackingItem(item.id)} hitSlop={8}>
-                        <Icon name="trash" size={14} color={colors.textMuted} />
-                      </Pressable>
-                    </View>
-                  ))}
+            {filteredPacking.map((item) => (
+              <Pressable
+                key={item.id}
+                onPress={() => togglePackingItem(item.id)}
+                style={[styles.packCard, item.packed && { opacity: 0.55 }]}
+              >
+                <Text style={{ fontSize: 22 }}>{PACKING_EMOJI[item.category]}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.feedTitle,
+                      item.packed && { textDecorationLine: 'line-through' },
+                    ]}
+                  >
+                    {item.name}
+                  </Text>
+                  <Text style={styles.feedSub}>
+                    {PACKING_CATEGORY_LABELS[item.category]}
+                    {item.essential ? ' · 필수' : ''}
+                  </Text>
                 </View>
-              );
-            })}
-          </Card>
+                <View style={[styles.checkCircle, item.packed && styles.checkCircleOn]}>
+                  {item.packed ? <Icon name="check" size={14} color={colors.white} /> : null}
+                </View>
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    deletePackingItem(item.id);
+                  }}
+                  hitSlop={8}
+                >
+                  <Icon name="trash" size={14} color={colors.textMuted} />
+                </Pressable>
+              </Pressable>
+            ))}
+          </View>
         )}
       </ScrollView>
+
+      {/* Bottom Sheet: Add Expense */}
+      <Modal
+        visible={sheet === 'addExpense'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSheet(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>지출 기록</Text>
+              <Pressable onPress={() => setSheet(null)} hitSlop={8}>
+                <Icon name="close" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <View style={{ gap: 12 }}>
+              {receiptUri ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Image source={{ uri: receiptUri }} style={{ width: 44, height: 44, borderRadius: 10 }} />
+                  <Text style={{ color: colors.primary, fontSize: 12, flex: 1 }}>
+                    {scanningReceipt ? 'AI가 영수증을 읽고 있어요...' : '영수증 인식 완료! 확인 후 저장하세요.'}
+                  </Text>
+                </View>
+              ) : null}
+
+              <TextInput
+                value={expTitle}
+                onChangeText={setExpTitle}
+                placeholder="어디에 썼나요? (예: 라멘, 편의점, 지하철)"
+                placeholderTextColor={colors.textMuted}
+                style={styles.input}
+              />
+
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  value={expAmount}
+                  onChangeText={setExpAmount}
+                  placeholder={`금액 (${expCurrency})`}
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="decimal-pad"
+                  style={[styles.input, { flex: 1, fontSize: 18, fontWeight: '700' }]}
+                />
+                <Pressable
+                  onPress={() =>
+                    setExpCurrency((prev) =>
+                      prev === activeTrip.currency ? 'KRW' : activeTrip.currency
+                    )
+                  }
+                  style={styles.curBtn}
+                >
+                  <Text style={styles.curBtnText}>{expCurrency}</Text>
+                </Pressable>
+              </View>
+
+              {previewKRW > 0 && expCurrency !== 'KRW' ? (
+                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '700' }}>
+                  ≈ 원화 {formatKRW(previewKRW)} ({formatRateTimestamp(activeTrip.exchangeRateUpdatedAt)})
+                </Text>
+              ) : null}
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {EXPENSE_CATS.map((c) => (
+                    <Pressable
+                      key={c}
+                      onPress={() => setExpCategory(c)}
+                      style={[styles.chip, expCategory === c && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, expCategory === c && styles.chipTextActive]}>
+                        {EXPENSE_CATEGORY_LABELS[c]}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </ScrollView>
+
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                  {(activeTrip.companions.length > 0 ? activeTrip.companions : ['나']).map((p) => (
+                    <Pressable
+                      key={p}
+                      onPress={() => setExpPaidBy(p)}
+                      style={[styles.chip, expPaidBy === p && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, expPaidBy === p && styles.chipTextActive]}>
+                        결제: {p}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {PAY_METHODS.map((pm) => (
+                    <Pressable
+                      key={pm.id}
+                      onPress={() => setExpPayMethod(pm.id)}
+                      style={[styles.chip, expPayMethod === pm.id && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, expPayMethod === pm.id && styles.chipTextActive]}>
+                        {pm.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              {activeTrip.companions.length > 1 ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={styles.feedSub}>함께 나누기:</Text>
+                  {activeTrip.companions.map((p) => (
+                    <Pressable
+                      key={`sp_${p}`}
+                      onPress={() => toggleSplitMember(p)}
+                      style={[styles.chip, expSplitAmong.includes(p) && styles.chipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          expSplitAmong.includes(p) && styles.chipTextActive,
+                        ]}
+                      >
+                        {p}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              <Button title="저장하기" onPress={handleAddExpense} />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Bottom Sheet: Add Packing Item */}
+      <Modal
+        visible={sheet === 'addPacking'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSheet(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>준비물 추가</Text>
+              <Pressable onPress={() => setSheet(null)} hitSlop={8}>
+                <Icon name="close" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <View style={{ gap: 10 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {PACKING_CATS.map((c) => (
+                    <Pressable
+                      key={c}
+                      onPress={() => setPackCategory(c)}
+                      style={[styles.chip, packCategory === c && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, packCategory === c && styles.chipTextActive]}>
+                        {PACKING_EMOJI[c]} {PACKING_CATEGORY_LABELS[c]}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </ScrollView>
+              <TextInput
+                value={packName}
+                onChangeText={setPackName}
+                placeholder="준비물 이름 (예: 선글라스, 보조배터리)"
+                placeholderTextColor={colors.textMuted}
+                style={styles.input}
+              />
+              <Pressable
+                onPress={() => setPackEssential((v) => !v)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
+              >
+                <View style={[styles.checkCircleSm, packEssential && styles.checkCircleOn]}>
+                  {packEssential ? <Icon name="check" size={11} color={colors.white} /> : null}
+                </View>
+                <Text style={styles.chipText}>필수 준비물로 표시</Text>
+              </Pressable>
+              <Button title="추가하기" onPress={handleAddPacking} />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -671,143 +656,148 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   scroll: { flex: 1 },
-  content: { paddingBottom: 32 },
-  heroRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    marginBottom: 12,
+  content: { paddingBottom: 32, gap: 14 },
+  topSection: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: 12 },
+  walletCard: {
+    height: 176,
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceElevated,
   },
-  heroLabel: { color: colors.textMuted, fontSize: 11, fontWeight: '500' },
-  heroAmount: { color: colors.white, fontSize: 23, fontWeight: '800', marginTop: 2, letterSpacing: -0.5 },
-  heroRemain: { fontSize: 17, fontWeight: '700', marginTop: 2 },
-  rateLine: {
+  walletScrim: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.52)',
+    padding: 18,
+    justifyContent: 'space-between',
+  },
+  walletLabel: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '600' },
+  ratePill: {
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.full,
+  },
+  ratePillText: { color: '#7DD3FC', fontSize: 11, fontWeight: '700' },
+  walletBig: { color: colors.white, fontSize: 30, fontWeight: '800', letterSpacing: -0.8 },
+  walletSub: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '600' },
+  bigBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 10,
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 13,
+    borderRadius: 16,
   },
-  rateText: { color: colors.textMuted, fontSize: 11 },
-  rateRefresh: { color: colors.primary, fontSize: 11, fontWeight: '600' },
-  rateNotice: { color: colors.success, fontSize: 11, marginTop: 4 },
-  paceLine: {
+  bigBtnText: { color: colors.white, fontSize: 14, fontWeight: '700' },
+  segBar: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 8,
+    backgroundColor: colors.surfaceSheet,
+    borderRadius: 14,
+    padding: 4,
   },
-  paceText: { color: colors.textSecondary, fontSize: 11, fontWeight: '600' },
-  paceAllowance: { color: colors.primary, fontSize: 11, fontWeight: '600' },
-  subTabBar: {
-    flexDirection: 'row',
-    marginTop: 14,
-  },
-  subTab: {
+  segBtn: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  subTabActive: {
-    borderBottomColor: colors.white,
-  },
-  subTabText: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
-  subTabTextActive: { color: colors.white, fontWeight: '700' },
-  linkText: { color: colors.primary, fontSize: 13, fontWeight: '600' },
-  mutedLink: { color: colors.textSecondary, fontSize: 12, fontWeight: '500' },
-  receiptRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 10,
-  },
-  receiptThumb: { width: 38, height: 38, borderRadius: 6 },
-  receiptMsg: { flex: 1, color: colors.primary, fontSize: 12 },
-  input: {
-    backgroundColor: colors.surfaceSheet,
-    borderRadius: radii.sm,
-    paddingHorizontal: 11,
     paddingVertical: 9,
-    color: colors.text,
-    fontSize: 13,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.surfaceBorder,
+    borderRadius: 11,
   },
-  curBtn: {
-    backgroundColor: colors.surfaceElevated,
-    borderRadius: radii.sm,
-    paddingHorizontal: 11,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  curBtnText: { color: colors.white, fontSize: 12, fontWeight: '700' },
-  krwHint: { color: colors.primary, fontSize: 12, fontWeight: '600' },
-  quickActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 2,
-  },
-  optionsBox: { gap: 8, paddingTop: 6 },
-  pill: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.full,
+  segBtnActive: { backgroundColor: colors.surfaceMuted },
+  segText: { color: colors.textMuted, fontSize: 13, fontWeight: '700' },
+  segTextActive: { color: colors.white },
+  feedList: { paddingHorizontal: spacing.lg, gap: 10 },
+  emptyCard: {
     backgroundColor: colors.surfaceSheet,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.surfaceBorder,
+    borderRadius: 18,
+    padding: 28,
+    alignItems: 'center',
+    gap: 6,
   },
-  pillActive: { backgroundColor: colors.white, borderColor: colors.white },
-  pillText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-  pillTextActive: { color: colors.black, fontWeight: '700' },
-  emptyText: { color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 20 },
-  listRow: {
+  emptyTitle: { color: colors.white, fontSize: 15, fontWeight: '700' },
+  emptySub: { color: colors.textMuted, fontSize: 12 },
+  feedCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 11,
-  },
-  listRowBorder: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.surfaceBorder,
-  },
-  rowTitle: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  rowMeta: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-  expKRW: { color: colors.white, fontSize: 14, fontWeight: '700' },
-  expOrig: { color: colors.textMuted, fontSize: 11 },
-  essBtn: {
-    paddingHorizontal: 10,
-    justifyContent: 'center',
-    borderRadius: radii.sm,
+    gap: 12,
     backgroundColor: colors.surfaceSheet,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.surfaceBorder,
+    padding: 10,
+    borderRadius: 16,
   },
-  essBtnOn: { backgroundColor: colors.dangerSoft, borderColor: colors.dangerSoft },
-  essText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
-  groupHeading: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  packRow: {
+  feedThumb: { width: 52, height: 52, borderRadius: 12, backgroundColor: colors.surfaceElevated },
+  feedTitle: { color: colors.white, fontSize: 14, fontWeight: '700' },
+  feedSub: { color: colors.textMuted, fontSize: 12 },
+  feedAmt: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  feedOrig: { color: colors.textMuted, fontSize: 11 },
+  packCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 11,
+    gap: 12,
+    backgroundColor: colors.surfaceSheet,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 16,
   },
-  packCheckArea: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
   checkCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.8,
+    borderColor: colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkCircleSm: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     borderWidth: 1.5,
     borderColor: colors.textMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkCircleOn: { backgroundColor: colors.success, borderColor: colors.success },
-  packName: { color: colors.text, fontSize: 13, fontWeight: '500', flexShrink: 1 },
-  essTag: { color: colors.danger, fontSize: 11, fontWeight: '700' },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceElevated,
+  },
+  chipActive: { backgroundColor: colors.white },
+  chipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  chipTextActive: { color: colors.black, fontWeight: '700' },
+  linkText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: colors.surfaceSheet,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: spacing.lg,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  modalTitle: { color: colors.white, fontSize: 17, fontWeight: '800' },
+  input: {
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    color: colors.text,
+    fontSize: 14,
+  },
+  curBtn: {
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  curBtnText: { color: colors.white, fontSize: 14, fontWeight: '800' },
 });

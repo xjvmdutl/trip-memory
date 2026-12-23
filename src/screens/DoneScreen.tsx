@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  ImageBackground,
   Platform,
   Pressable,
   ScrollView,
@@ -14,7 +15,6 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { colors, radii, spacing } from '../theme/tokens';
 import { useApp } from '../store/AppContext';
-import { ExpenseCategory, PhotoCategory, PostTripCategory } from '../types';
 import {
   generatePhotoDiaryCaptionWithAI,
   generateWrapUpReportWithAI,
@@ -22,18 +22,11 @@ import {
 import { computeBudgetSummary, formatKRW } from '../utils/currency';
 import { computeSettlement } from '../utils/settlement';
 import { buildFullTripExportText, getTransferKey } from '../utils/tripAnalytics';
-import {
-  EXPENSE_CATEGORY_LABELS,
-  PHOTO_CATEGORY_LABELS,
-  POST_TRIP_CATEGORY_LABELS,
-} from '../utils/tripDefaults';
+import { POST_TRIP_CATEGORY_LABELS } from '../utils/tripDefaults';
+import { getDestinationPhoto } from '../utils/travelPhotos';
 import { AppTab, TripSwitcherBar } from '../components/TripSwitcherBar';
-import { Button, Card, ProgressBar, SectionHeader } from '../components/ui/Primitives';
+import { Button } from '../components/ui/Primitives';
 import { Icon } from '../components/ui/Icons';
-import { ExternalAIHandoffBar } from '../components/ExternalAIHandoffBar';
-
-const PHOTO_CATS: PhotoCategory[] = ['scenery', 'food', 'people', 'receipt', 'etc'];
-const POST_CATS: PostTripCategory[] = ['settlement', 'photo', 'admin', 'laundry', 'review'];
 
 export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ onNavigate }) => {
   const {
@@ -51,56 +44,41 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     setWrapUpReport,
   } = useApp();
 
-  const [subTab, setSubTab] = useState<'settle' | 'photos' | 'cleanup'>('settle');
-  const [shareMsg, setShareMsg] = useState<string | null>(null);
-
-  // Photos
+  const [subTab, setSubTab] = useState<'photos' | 'settle' | 'cleanup'>('photos');
   const [bestOnly, setBestOnly] = useState(false);
-  const [showPhotoForm, setShowPhotoForm] = useState(false);
-  const [photoCat, setPhotoCat] = useState<PhotoCategory>('scenery');
-  const [photoCaption, setPhotoCaption] = useState('');
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [diaryCaption, setDiaryCaption] = useState<string | null>(null);
   const [generatingCaption, setGeneratingCaption] = useState(false);
-
-  // Post-trip tasks & report
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskCat, setNewTaskCat] = useState<PostTripCategory>('photo');
   const [generatingReport, setGeneratingReport] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
 
   const budget = useMemo(
     () => computeBudgetSummary(activeTrip.expenses, activeTrip.totalBudgetKRW),
     [activeTrip.expenses, activeTrip.totalBudgetKRW]
   );
-
   const settlement = useMemo(
     () => computeSettlement(activeTrip.expenses, activeTrip.companions),
     [activeTrip.expenses, activeTrip.companions]
   );
-
-  const categoryBreakdown = useMemo(
+  const heroPhoto = useMemo(
     () =>
-      (Object.keys(budget.byCategory) as ExpenseCategory[])
-        .map((cat) => ({ cat, amount: budget.byCategory[cat] }))
-        .filter((x) => x.amount > 0)
-        .sort((a, b) => b.amount - a.amount),
-    [budget.byCategory]
+      activeTrip.photos.find((p) => p.isBestShot)?.uri ||
+      activeTrip.photos[0]?.uri ||
+      getDestinationPhoto(activeTrip.destination, activeTrip.country),
+    [activeTrip.photos, activeTrip.destination, activeTrip.country]
   );
 
-  const doneTasksCount = useMemo(
-    () => activeTrip.postTripTasks.filter((t) => t.done).length,
-    [activeTrip.postTripTasks]
-  );
-
-  const filteredPhotos = useMemo(
-    () => (bestOnly ? activeTrip.photos.filter((p) => p.isBestShot) : activeTrip.photos),
-    [activeTrip.photos, bestOnly]
-  );
+  const perPerson = Math.round(budget.totalSpentKRW / Math.max(1, activeTrip.companions.length));
+  const doneTasks = activeTrip.postTripTasks.filter((t) => t.done).length;
+  const filteredPhotos = bestOnly
+    ? activeTrip.photos.filter((p) => p.isBestShot)
+    : activeTrip.photos;
 
   const shareText = async (title: string, text: string) => {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
       try {
         await navigator.clipboard.writeText(text);
-        setShareMsg('클립보드에 복사했어요.');
+        setShareMsg('복사 완료! 카톡·인스타에 바로 붙여넣으세요.');
         return;
       } catch {
         // fall through
@@ -109,29 +87,11 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     try {
       await Share.share({ title, message: text });
     } catch {
-      // ignore cancel
+      // ignore
     }
   };
 
-  const handleShareSettlement = () => {
-    const lines = [
-      `[${activeTrip.title} 정산]`,
-      `총 지출: ${formatKRW(settlement.totalKRW)} (${activeTrip.expenses.length}건)`,
-      '',
-      ...settlement.balances.map(
-        (b) =>
-          `- ${b.name}: 결제 ${formatKRW(b.paidKRW)} / 부담 ${formatKRW(b.shareKRW)}`
-      ),
-      '',
-      '송금 안내:',
-      ...(settlement.transfers.length > 0
-        ? settlement.transfers.map((t) => `- ${t.from} → ${t.to} ${formatKRW(t.amountKRW)}`)
-        : ['- 추가 송금 없음']),
-    ];
-    shareText(`${activeTrip.title} 정산`, lines.join('\n'));
-  };
-
-  const handlePickPhoto = async () => {
+  const handlePickPhotos = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
       Alert.alert('권한 필요', '앨범 접근 권한을 허용해주세요.');
@@ -140,30 +100,17 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     const res = await ImagePicker.launchImageLibraryAsync({
       allowsMultipleSelection: true,
       quality: 0.75,
-      selectionLimit: 10,
+      selectionLimit: 12,
     });
     if (res.canceled || !res.assets?.length) return;
-
     for (const asset of res.assets) {
       addTripPhoto({
         uri: asset.uri,
-        caption: photoCaption.trim() || `${activeTrip.destination} 추억`,
-        category: photoCat,
+        caption: `${activeTrip.destination} 추억`,
+        category: 'scenery',
         isBestShot: false,
       });
     }
-    setPhotoCaption('');
-    setShowPhotoForm(false);
-  };
-
-  const handleAddTask = () => {
-    if (!newTaskTitle.trim()) return;
-    addPostTripTask({
-      category: newTaskCat,
-      title: newTaskTitle.trim(),
-      done: false,
-    });
-    setNewTaskTitle('');
   };
 
   const handleGenerateCaption = async () => {
@@ -176,14 +123,12 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
         persona: activePersona,
       });
       setDiaryCaption(res.caption);
-    } catch (err) {
-      Alert.alert('생성 실패', err instanceof Error ? err.message : '캡션 생성에 실패했습니다.');
     } finally {
       setGeneratingCaption(false);
     }
   };
 
-  const handleGenerateWrapUp = async () => {
+  const handleGenerateReport = async () => {
     setGeneratingReport(true);
     try {
       const report = await generateWrapUpReportWithAI({
@@ -193,8 +138,6 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
         persona: activePersona,
       });
       setWrapUpReport(report);
-    } catch (err) {
-      Alert.alert('생성 실패', err instanceof Error ? err.message : '리포트 생성에 실패했습니다.');
     } finally {
       setGeneratingReport(false);
     }
@@ -206,417 +149,298 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     <View style={styles.root}>
       <TripSwitcherBar currentStage="done" onNavigateTab={onNavigate} />
 
-      {/* Clean 3-tab underline bar so Stage 4 stays super light & calm */}
-      <View style={styles.subTabBar}>
-        <Pressable
-          onPress={() => setSubTab('settle')}
-          style={[styles.subTab, subTab === 'settle' && styles.subTabActive]}
-        >
-          <Text style={[styles.subTabText, subTab === 'settle' && styles.subTabTextActive]}>
-            정산
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setSubTab('photos')}
-          style={[styles.subTab, subTab === 'photos' && styles.subTabActive]}
-        >
-          <Text style={[styles.subTabText, subTab === 'photos' && styles.subTabTextActive]}>
-            사진 ({activeTrip.photos.length})
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setSubTab('cleanup')}
-          style={[styles.subTab, subTab === 'cleanup' && styles.subTabActive]}
-        >
-          <Text style={[styles.subTabText, subTab === 'cleanup' && styles.subTabTextActive]}>
-            마무리 ({doneTasksCount}/{activeTrip.postTripTasks.length})
-          </Text>
-        </Pressable>
-      </View>
-
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {subTab === 'settle' ? (
-          <>
-            <Card>
-              <SectionHeader
-                title="송금 가이드"
-                subtitle={`총 ${formatKRW(settlement.totalKRW)} · ${activeTrip.companions.length}명`}
-                right={
-                  <Pressable onPress={handleShareSettlement} hitSlop={6}>
-                    <Text style={styles.linkText}>복사 · 공유</Text>
-                  </Pressable>
-                }
-              />
-              {shareMsg ? <Text style={styles.notice}>{shareMsg}</Text> : null}
-
-              {settlement.transfers.length === 0 ? (
-                <Text style={styles.okText}>정산 완료 · 보낼 금액이 없어요.</Text>
-              ) : (
-                <View>
-                  {settlement.transfers.map((t, idx) => {
-                    const key = getTransferKey(t);
-                    const paid = (activeTrip.settledTransferKeys ?? []).includes(key);
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => toggleSettledTransfer(key)}
-                        style={[styles.transferRow, idx > 0 && styles.rowBorder]}
-                      >
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                          <View style={[styles.checkCircle, paid && styles.checkCircleOn]}>
-                            {paid ? <Icon name="check" size={12} color={colors.white} /> : null}
-                          </View>
-                          <Text
-                            style={[
-                              styles.transferPeople,
-                              paid && { textDecorationLine: 'line-through', color: colors.textMuted },
-                            ]}
-                          >
-                            {t.from} → {t.to}
-                          </Text>
-                        </View>
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <Text
-                            style={[
-                              styles.transferAmt,
-                              paid && { textDecorationLine: 'line-through', color: colors.textMuted },
-                            ]}
-                          >
-                            {formatKRW(t.amountKRW)}
-                          </Text>
-                          {paid ? <Text style={styles.paidLabel}>송금 완료</Text> : null}
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
-            </Card>
-
-            <Card>
-              <SectionHeader title="멤버별 내역" />
-              {settlement.balances.map((b, idx) => (
-                <View key={b.name} style={[styles.simpleRow, idx > 0 && styles.rowBorder]}>
-                  <Text style={styles.rowMain}>{b.name}</Text>
-                  <Text style={styles.rowSub}>
-                    결제 {formatKRW(b.paidKRW)} · 부담 {formatKRW(b.shareKRW)}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.netText,
-                      {
-                        color:
-                          b.netKRW > 10
-                            ? colors.success
-                            : b.netKRW < -10
-                              ? colors.danger
-                              : colors.textMuted,
-                      },
-                    ]}
-                  >
-                    {b.netKRW > 0 ? `+${formatKRW(b.netKRW)}` : formatKRW(b.netKRW)}
-                  </Text>
-                </View>
-              ))}
-            </Card>
-
-            {categoryBreakdown.length > 0 ? (
-              <Card style={{ borderBottomWidth: 0 }}>
-                <SectionHeader title="카테고리별 지출" />
-                <View style={{ gap: 10 }}>
-                  {categoryBreakdown.map(({ cat, amount }) => {
-                    const pct =
-                      budget.totalSpentKRW > 0
-                        ? Math.round((amount / budget.totalSpentKRW) * 100)
-                        : 0;
-                    return (
-                      <View key={cat} style={{ gap: 4 }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                          <Text style={styles.catLabel}>{EXPENSE_CATEGORY_LABELS[cat]}</Text>
-                          <Text style={styles.rowSub}>
-                            {formatKRW(amount)} ({pct}%)
-                          </Text>
-                        </View>
-                        <ProgressBar
-                          value={amount}
-                          max={Math.max(1, budget.totalSpentKRW)}
-                          height={3}
-                        />
-                      </View>
-                    );
-                  })}
-                </View>
-              </Card>
-            ) : null}
-          </>
-        ) : null}
-
-        {subTab === 'photos' ? (
-          <Card style={{ borderBottomWidth: 0 }}>
-            <SectionHeader
-              title="여행 사진 · 베스트컷"
-              subtitle={`베스트컷 ${activeTrip.photos.filter((p) => p.isBestShot).length}장`}
-              right={
-                <View style={{ flexDirection: 'row', gap: 12 }}>
-                  <Pressable onPress={() => setBestOnly((v) => !v)} hitSlop={6}>
-                    <Text style={styles.mutedLink}>{bestOnly ? '전체' : '★ 베스트만'}</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setShowPhotoForm((v) => !v)} hitSlop={6}>
-                    <Text style={styles.linkText}>{showPhotoForm ? '닫기' : '+ 추가'}</Text>
-                  </Pressable>
-                </View>
-              }
-            />
-
-            {showPhotoForm ? (
-              <View style={styles.photoForm}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
-                    {PHOTO_CATS.map((c) => {
-                      const active = photoCat === c;
-                      return (
-                        <Pressable
-                          key={c}
-                          onPress={() => setPhotoCat(c)}
-                          style={[styles.pill, active && styles.pillActive]}
-                        >
-                          <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                            {PHOTO_CATEGORY_LABELS[c]}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-                <TextInput
-                  value={photoCaption}
-                  onChangeText={setPhotoCaption}
-                  placeholder="캡션 (예: 시부야 노을)"
-                  placeholderTextColor={colors.textMuted}
-                  style={styles.input}
-                />
-                <Button title="앨범에서 사진 선택" size="sm" onPress={handlePickPhoto} />
+        {/* Visual Cover Banner */}
+        <View style={styles.topSection}>
+          <ImageBackground
+            source={{ uri: heroPhoto }}
+            style={styles.cover}
+            imageStyle={{ borderRadius: 22 }}
+          >
+            <View style={styles.coverScrim}>
+              <Text style={styles.coverTag}>여행 기록</Text>
+              <View>
+                <Text style={styles.coverTitle}>{activeTrip.destination} 완주 ✨</Text>
+                <Text style={styles.coverSub}>
+                  총 {formatKRW(budget.totalSpentKRW)} · 1인 {formatKRW(perPerson)} · 사진{' '}
+                  {activeTrip.photos.length}장
+                </Text>
               </View>
-            ) : null}
+            </View>
+          </ImageBackground>
+
+          {shareMsg ? <Text style={styles.shareMsg}>{shareMsg}</Text> : null}
+
+          {/* Clean 3-Tab Switch */}
+          <View style={styles.segBar}>
+            <Pressable
+              onPress={() => setSubTab('photos')}
+              style={[styles.segBtn, subTab === 'photos' && styles.segBtnActive]}
+            >
+              <Text style={[styles.segText, subTab === 'photos' && styles.segTextActive]}>
+                사진첩 ({activeTrip.photos.length})
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSubTab('settle')}
+              style={[styles.segBtn, subTab === 'settle' && styles.segBtnActive]}
+            >
+              <Text style={[styles.segText, subTab === 'settle' && styles.segTextActive]}>
+                정산
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSubTab('cleanup')}
+              style={[styles.segBtn, subTab === 'cleanup' && styles.segBtnActive]}
+            >
+              <Text style={[styles.segText, subTab === 'cleanup' && styles.segTextActive]}>
+                마무리 ({doneTasks}/{activeTrip.postTripTasks.length})
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* 1. Instagram-Style Photo Grid */}
+        {subTab === 'photos' ? (
+          <View style={styles.bodyPad}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Button title="+ 사진 올리기" onPress={handlePickPhotos} style={{ flex: 1 }} />
+              <Button
+                title={bestOnly ? '전체 보기' : '★ 베스트'}
+                variant="secondary"
+                onPress={() => setBestOnly((v) => !v)}
+              />
+            </View>
 
             {filteredPhotos.length === 0 ? (
-              <View style={{ alignItems: 'center', paddingVertical: 28, gap: 12 }}>
-                <Text style={styles.emptyText}>
-                  {bestOnly
-                    ? '★ 버튼으로 베스트컷을 찜해보세요.'
-                    : '여행 사진과 영수증을 깔끔하게 모아두세요.'}
-                </Text>
-                {!bestOnly ? (
-                  <Button title="+ 앨범에서 사진 불러오기" size="sm" onPress={handlePickPhoto} />
-                ) : null}
-              </View>
+              <Pressable onPress={handlePickPhotos} style={styles.photoEmpty}>
+                <Icon name="image" size={30} color={colors.textMuted} />
+                <Text style={styles.emptyTitle}>여행 사진을 올려보세요</Text>
+                <Text style={styles.emptySub}>인스타처럼 모아보고 ★ 베스트컷만 골라둘 수 있어요</Text>
+              </Pressable>
             ) : (
-              <View style={styles.photoGrid}>
+              <View style={styles.igGrid}>
                 {filteredPhotos.map((p) => (
-                  <View key={p.id} style={styles.photoCard}>
-                    <Image source={{ uri: p.uri }} style={styles.photoImg} />
-                    <View style={styles.photoFooter}>
-                      <Text style={styles.photoCaption} numberOfLines={1}>
-                        {p.caption}
-                      </Text>
-                      <Pressable
-                        onPress={() => updateTripPhoto(p.id, { isBestShot: !p.isBestShot })}
-                        hitSlop={6}
-                      >
-                        <Icon
-                          name="star"
-                          size={15}
-                          color={p.isBestShot ? colors.warning : colors.textMuted}
-                          filled={p.isBestShot}
-                        />
-                      </Pressable>
-                      <Pressable onPress={() => deleteTripPhoto(p.id)} hitSlop={6}>
-                        <Icon name="trash" size={14} color={colors.textMuted} />
-                      </Pressable>
-                    </View>
+                  <View key={p.id} style={styles.igTile}>
+                    <Image source={{ uri: p.uri }} style={styles.igPhoto} />
+                    <Pressable
+                      onPress={() => updateTripPhoto(p.id, { isBestShot: !p.isBestShot })}
+                      style={styles.igStarBtn}
+                      hitSlop={6}
+                    >
+                      <Icon
+                        name="star"
+                        size={14}
+                        color={p.isBestShot ? colors.warning : colors.white}
+                        filled={p.isBestShot}
+                      />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => deleteTripPhoto(p.id)}
+                      style={styles.igDelBtn}
+                      hitSlop={6}
+                    >
+                      <Icon name="close" size={12} color={colors.white} />
+                    </Pressable>
                   </View>
                 ))}
               </View>
             )}
 
-            {/* Clean AI SNS / Diary Caption Generator */}
-            <View style={styles.captionSection}>
+            <View style={styles.cardBox}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={styles.catLabel}>AI 여행 일기 · SNS 캡션</Text>
+                <Text style={styles.cardTitle}>✨ AI 인스타 · 일기 캡션</Text>
                 <Pressable onPress={handleGenerateCaption} disabled={generatingCaption} hitSlop={6}>
                   <Text style={styles.linkText}>
-                    {generatingCaption ? '작성 중...' : diaryCaption ? '다시 쓰기' : '자동 생성'}
+                    {generatingCaption ? '쓰는 중...' : diaryCaption ? '다시 쓰기' : '만들기'}
                   </Text>
                 </Pressable>
               </View>
               {diaryCaption ? (
-                <View style={styles.captionBox}>
-                  <Text style={styles.captionText}>{diaryCaption}</Text>
-                  <Pressable
-                    onPress={() => shareText(`${activeTrip.title} 캡션`, diaryCaption)}
-                    style={{ alignSelf: 'flex-end', marginTop: 6 }}
-                  >
-                    <Text style={styles.linkText}>캡션 복사</Text>
-                  </Pressable>
-                </View>
-              ) : null}
-            </View>
-          </Card>
-        ) : null}
-
-        {subTab === 'cleanup' ? (
-          <>
-            {/* Compact Archive Summary Strip */}
-            <Card>
-              <View style={styles.archiveStrip}>
-                <View style={styles.archiveCol}>
-                  <Text style={styles.archiveLbl}>총 지출</Text>
-                  <Text style={styles.archiveVal}>{formatKRW(budget.totalSpentKRW)}</Text>
-                </View>
-                <View style={styles.archiveDiv} />
-                <View style={styles.archiveCol}>
-                  <Text style={styles.archiveLbl}>1인 평균</Text>
-                  <Text style={styles.archiveVal}>
-                    {formatKRW(
-                      Math.round(budget.totalSpentKRW / Math.max(1, activeTrip.companions.length))
-                    )}
-                  </Text>
-                </View>
-                <View style={styles.archiveDiv} />
-                <View style={styles.archiveCol}>
-                  <Text style={styles.archiveLbl}>베스트컷</Text>
-                  <Text style={styles.archiveVal}>
-                    {activeTrip.photos.filter((p) => p.isBestShot).length}장
-                  </Text>
-                </View>
-              </View>
-              <Button
-                title="전체 여행 기록 복사 (일정 · 지출 · 정산)"
-                variant="secondary"
-                size="sm"
-                onPress={() =>
-                  shareText(activeTrip.title, buildFullTripExportText(activeTrip))
-                }
-                style={{ marginTop: 12 }}
-              />
-            </Card>
-
-            <Card>
-              <SectionHeader
-                title="여행 후 정리"
-                subtitle={`${doneTasksCount}/${activeTrip.postTripTasks.length} 완료`}
-              />
-              <ProgressBar
-                value={doneTasksCount}
-                max={Math.max(1, activeTrip.postTripTasks.length)}
-                color={colors.success}
-                height={3}
-              />
-
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 14, marginBottom: 8 }}>
-                <TextInput
-                  value={newTaskTitle}
-                  onChangeText={setNewTaskTitle}
-                  placeholder="정리할 일 추가 (예: 로밍 해지, 세탁)"
-                  placeholderTextColor={colors.textMuted}
-                  onSubmitEditing={handleAddTask}
-                  style={[styles.input, { flex: 1 }]}
-                />
-                <Button title="추가" size="sm" onPress={handleAddTask} />
-              </View>
-
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {POST_CATS.map((c) => {
-                    const active = newTaskCat === c;
-                    return (
-                      <Pressable
-                        key={c}
-                        onPress={() => setNewTaskCat(c)}
-                        style={[styles.pill, active && styles.pillActive]}
-                      >
-                        <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                          {POST_TRIP_CATEGORY_LABELS[c]}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </ScrollView>
-
-              {activeTrip.postTripTasks.map((task, idx) => (
-                <View key={task.id} style={[styles.taskRow, idx > 0 && styles.rowBorder]}>
-                  <Pressable onPress={() => togglePostTripTask(task.id)} style={styles.taskCheck}>
-                    <View style={[styles.checkCircle, task.done && styles.checkCircleOn]}>
-                      {task.done ? <Icon name="check" size={12} color={colors.white} /> : null}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={[
-                          styles.rowMain,
-                          task.done && { textDecorationLine: 'line-through', color: colors.textMuted },
-                        ]}
-                      >
-                        {task.title}
-                      </Text>
-                      <Text style={styles.rowSub}>{POST_TRIP_CATEGORY_LABELS[task.category]}</Text>
-                    </View>
-                  </Pressable>
-                  <Pressable onPress={() => deletePostTripTask(task.id)} hitSlop={8}>
-                    <Icon name="trash" size={14} color={colors.textMuted} />
-                  </Pressable>
-                </View>
-              ))}
-            </Card>
-
-            <Card style={{ borderBottomWidth: 0 }}>
-              <SectionHeader
-                title="AI 여행 결산 · 회고"
-                subtitle="지출·정산·추억 한 장 요약"
-              />
-              <Button
-                title={report ? '결산 다시 작성' : 'AI 여행 결산 만들기'}
-                loading={generatingReport}
-                onPress={handleGenerateWrapUp}
-              />
-
-              {report ? (
-                <View style={styles.reportWrap}>
-                  <Text style={styles.reportHeadline}>{report.headline}</Text>
-                  <Text style={styles.reportSummary}>{report.summary}</Text>
-                  {report.highlights.map((h, i) => (
-                    <Text key={i} style={styles.reportHighlight}>
-                      · {h}
-                    </Text>
-                  ))}
-                  <Text style={styles.reportSub}>지출: {report.spendingInsight}</Text>
-                  <Text style={styles.reportSub}>다음 여행: {report.nextTripTip}</Text>
+                <>
+                  <Text style={styles.bodyText}>{diaryCaption}</Text>
                   <Button
-                    title="결산 복사 · 공유"
+                    title="캡션 복사하기"
                     variant="secondary"
                     size="sm"
-                    onPress={() =>
-                      shareText(
-                        report.headline,
-                        `${report.headline}\n\n${report.summary}\n\n${report.highlights
-                          .map((h) => `- ${h}`)
-                          .join('\n')}\n\n${report.spendingInsight}\n${report.nextTripTip}`
-                      )
-                    }
+                    onPress={() => shareText(`${activeTrip.title} 캡션`, diaryCaption)}
                   />
-                </View>
+                </>
               ) : null}
+            </View>
+          </View>
+        ) : null}
 
-              <ExternalAIHandoffBar
-                taskTitle={`${activeTrip.title} 여행 결산`}
-                taskInstruction={`이번 ${activeTrip.title} 여행의 지출·정산·일정을 바탕으로 여행 회고록을 정리해줘.`}
+        {/* 2. Ultra-Simple Settlement */}
+        {subTab === 'settle' ? (
+          <View style={styles.bodyPad}>
+            <View style={styles.cardBox}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.cardTitle}>누가 얼마 보내야 할까?</Text>
+                <Pressable
+                  onPress={() =>
+                    shareText(
+                      `${activeTrip.title} 정산`,
+                      `[${activeTrip.title} 정산 · 총 ${formatKRW(settlement.totalKRW)}]\n` +
+                        (settlement.transfers.length > 0
+                          ? settlement.transfers
+                              .map((t) => `- ${t.from} → ${t.to} ${formatKRW(t.amountKRW)}`)
+                              .join('\n')
+                          : '추가 송금 없음!')
+                    )
+                  }
+                  hitSlop={6}
+                >
+                  <Text style={styles.linkText}>카톡 복사</Text>
+                </Pressable>
+              </View>
+
+              {settlement.transfers.length === 0 ? (
+                <Text style={{ color: colors.success, fontSize: 14, fontWeight: '700' }}>
+                  정산 완료! 서로 보낼 돈이 없어요 🎉
+                </Text>
+              ) : (
+                settlement.transfers.map((t) => {
+                  const key = getTransferKey(t);
+                  const paid = (activeTrip.settledTransferKeys ?? []).includes(key);
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => toggleSettledTransfer(key)}
+                      style={[styles.transferCard, paid && { opacity: 0.55 }]}
+                    >
+                      <View style={[styles.checkCircle, paid && styles.checkCircleOn]}>
+                        {paid ? <Icon name="check" size={14} color={colors.white} /> : null}
+                      </View>
+                      <Text
+                        style={[
+                          styles.transferPeople,
+                          paid && { textDecorationLine: 'line-through' },
+                        ]}
+                      >
+                        {t.from} → {t.to}
+                      </Text>
+                      <Text style={styles.transferAmt}>{formatKRW(t.amountKRW)}</Text>
+                    </Pressable>
+                  );
+                })
+              )}
+            </View>
+
+            <View style={styles.cardBox}>
+              <Text style={styles.cardTitle}>멤버별 사용 금액</Text>
+              {settlement.balances.map((b) => (
+                <View key={b.name} style={styles.balanceRow}>
+                  <Text style={styles.balanceName}>{b.name}</Text>
+                  <Text style={styles.emptySub}>결제 {formatKRW(b.paidKRW)}</Text>
+                  <Text
+                    style={{
+                      color: b.netKRW >= 0 ? colors.success : colors.danger,
+                      fontSize: 13,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {b.netKRW >= 0 ? `+${formatKRW(b.netKRW)}` : formatKRW(b.netKRW)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {/* 3. Simple Post-Trip Cleanup & AI Wrap-up */}
+        {subTab === 'cleanup' ? (
+          <View style={styles.bodyPad}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                value={newTaskTitle}
+                onChangeText={setNewTaskTitle}
+                placeholder="정리할 일 추가 (예: 로밍 해지, 세탁)"
+                placeholderTextColor={colors.textMuted}
+                onSubmitEditing={() => {
+                  if (!newTaskTitle.trim()) return;
+                  addPostTripTask({ category: 'admin', title: newTaskTitle.trim(), done: false });
+                  setNewTaskTitle('');
+                }}
+                style={[styles.input, { flex: 1 }]}
               />
-            </Card>
-          </>
+              <Button
+                title="추가"
+                size="sm"
+                onPress={() => {
+                  if (!newTaskTitle.trim()) return;
+                  addPostTripTask({ category: 'admin', title: newTaskTitle.trim(), done: false });
+                  setNewTaskTitle('');
+                }}
+              />
+            </View>
+
+            {activeTrip.postTripTasks.map((task) => (
+              <Pressable
+                key={task.id}
+                onPress={() => togglePostTripTask(task.id)}
+                style={[styles.taskCard, task.done && { opacity: 0.55 }]}
+              >
+                <View style={[styles.checkCircle, task.done && styles.checkCircleOn]}>
+                  {task.done ? <Icon name="check" size={14} color={colors.white} /> : null}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.taskTitle,
+                      task.done && { textDecorationLine: 'line-through' },
+                    ]}
+                  >
+                    {task.title}
+                  </Text>
+                  <Text style={styles.emptySub}>{POST_TRIP_CATEGORY_LABELS[task.category]}</Text>
+                </View>
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    deletePostTripTask(task.id);
+                  }}
+                  hitSlop={8}
+                >
+                  <Icon name="trash" size={14} color={colors.textMuted} />
+                </Pressable>
+              </Pressable>
+            ))}
+
+            <View style={styles.cardBox}>
+              <Text style={styles.cardTitle}>✨ AI 여행 회고록</Text>
+              {report ? (
+                <>
+                  <Text style={{ color: colors.white, fontSize: 15, fontWeight: '800' }}>
+                    {report.headline}
+                  </Text>
+                  <Text style={styles.bodyText}>{report.summary}</Text>
+                </>
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Button
+                  title={report ? '다시 쓰기' : '회고록 만들기'}
+                  size="sm"
+                  loading={generatingReport}
+                  onPress={handleGenerateReport}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  title="전체 기록 복사"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() =>
+                    shareText(activeTrip.title, buildFullTripExportText(activeTrip))
+                  }
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          </View>
         ) : null}
       </ScrollView>
     </View>
@@ -626,131 +450,137 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   scroll: { flex: 1 },
-  content: { paddingBottom: 32 },
-  subTabBar: {
-    flexDirection: 'row',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.surfaceBorder,
+  content: { paddingBottom: 32, gap: 16 },
+  topSection: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: 12 },
+  cover: {
+    height: 168,
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceElevated,
   },
-  subTab: {
+  coverScrim: {
     flex: 1,
-    alignItems: 'center',
-    paddingVertical: 11,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  subTabActive: { borderBottomColor: colors.white },
-  subTabText: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
-  subTabTextActive: { color: colors.white, fontWeight: '700' },
-  linkText: { color: colors.primary, fontSize: 13, fontWeight: '600' },
-  mutedLink: { color: colors.textSecondary, fontSize: 12, fontWeight: '500' },
-  notice: { color: colors.success, fontSize: 12, marginBottom: 8 },
-  okText: { color: colors.success, fontSize: 13, fontWeight: '600', paddingVertical: 6 },
-  rowBorder: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.surfaceBorder,
-  },
-  transferRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.44)',
+    padding: 18,
     justifyContent: 'space-between',
-    paddingVertical: 11,
   },
-  transferPeople: { color: colors.white, fontSize: 15, fontWeight: '700' },
-  transferAmt: { color: colors.primary, fontSize: 16, fontWeight: '800' },
-  simpleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 11,
-    gap: 10,
-  },
-  rowMain: { color: colors.text, fontSize: 13, fontWeight: '600', minWidth: 44 },
-  rowSub: { color: colors.textMuted, fontSize: 11, flex: 1 },
-  netText: { fontSize: 13, fontWeight: '700' },
-  catLabel: { color: colors.text, fontSize: 12, fontWeight: '600' },
-  photoForm: {
-    gap: 8,
-    marginBottom: 14,
-    paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.surfaceBorder,
-  },
-  pill: {
+  coverTag: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    color: colors.white,
+    fontSize: 11,
+    fontWeight: '700',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 4,
     borderRadius: radii.full,
-    backgroundColor: colors.surfaceSheet,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.surfaceBorder,
-  },
-  pillActive: { backgroundColor: colors.white, borderColor: colors.white },
-  pillText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-  pillTextActive: { color: colors.black, fontWeight: '700' },
-  input: {
-    backgroundColor: colors.surfaceSheet,
-    borderRadius: radii.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    color: colors.text,
-    fontSize: 13,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.surfaceBorder,
-  },
-  emptyText: { color: colors.textMuted, fontSize: 13, textAlign: 'center' },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  photoCard: {
-    width: '48%',
-    backgroundColor: colors.surfaceSheet,
-    borderRadius: radii.sm,
     overflow: 'hidden',
   },
-  photoImg: { width: '100%', height: 136, backgroundColor: colors.surfaceElevated },
-  photoFooter: {
+  coverTitle: { color: colors.white, fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
+  coverSub: { color: 'rgba(255,255,255,0.88)', fontSize: 13, fontWeight: '600', marginTop: 3 },
+  shareMsg: { color: colors.success, fontSize: 12, textAlign: 'center', fontWeight: '600' },
+  segBar: {
     flexDirection: 'row',
+    backgroundColor: colors.surfaceSheet,
+    borderRadius: 14,
+    padding: 4,
+  },
+  segBtn: { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 11 },
+  segBtnActive: { backgroundColor: colors.surfaceMuted },
+  segText: { color: colors.textMuted, fontSize: 13, fontWeight: '700' },
+  segTextActive: { color: colors.white },
+  bodyPad: { paddingHorizontal: spacing.lg, gap: 12 },
+  photoEmpty: {
+    backgroundColor: colors.surfaceSheet,
+    borderRadius: 20,
+    padding: 36,
     alignItems: 'center',
     gap: 8,
-    padding: 8,
   },
-  photoCaption: { flex: 1, color: colors.text, fontSize: 12, fontWeight: '500' },
-  taskRow: {
+  emptyTitle: { color: colors.white, fontSize: 15, fontWeight: '700' },
+  emptySub: { color: colors.textMuted, fontSize: 12, textAlign: 'center' },
+  igGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  igTile: {
+    width: '32.4%',
+    aspectRatio: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceElevated,
+  },
+  igPhoto: { width: '100%', height: '100%' },
+  igStarBtn: {
+    position: 'absolute',
+    bottom: 6,
+    left: 6,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  igDelBtn: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardBox: {
+    backgroundColor: colors.surfaceSheet,
+    borderRadius: 18,
+    padding: 16,
+    gap: 10,
+  },
+  cardTitle: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  bodyText: { color: colors.textSecondary, fontSize: 13, lineHeight: 20 },
+  linkText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  transferCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surfaceElevated,
+    padding: 13,
+    borderRadius: 14,
+  },
+  transferPeople: { color: colors.white, fontSize: 15, fontWeight: '700', flex: 1 },
+  transferAmt: { color: colors.primary, fontSize: 16, fontWeight: '800' },
+  balanceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 11,
+    paddingVertical: 4,
   },
-  taskCheck: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  balanceName: { color: colors.white, fontSize: 14, fontWeight: '700', width: 56 },
+  input: {
+    backgroundColor: colors.surfaceSheet,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    color: colors.text,
+    fontSize: 14,
+  },
+  taskCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surfaceSheet,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 16,
+  },
+  taskTitle: { color: colors.white, fontSize: 14, fontWeight: '600' },
   checkCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: colors.textMuted,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.8,
+    borderColor: colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkCircleOn: { backgroundColor: colors.success, borderColor: colors.success },
-  reportWrap: { marginTop: 14, gap: 8 },
-  reportHeadline: { color: colors.white, fontSize: 16, fontWeight: '700' },
-  reportSummary: { color: colors.text, fontSize: 13, lineHeight: 20 },
-  reportHighlight: { color: colors.primary, fontSize: 12, lineHeight: 18 },
-  reportSub: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
-  paidLabel: { color: colors.success, fontSize: 10, fontWeight: '700', marginTop: 2 },
-  captionSection: {
-    marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.surfaceBorder,
-    gap: 8,
-  },
-  captionBox: {
-    backgroundColor: colors.surfaceSheet,
-    borderRadius: radii.sm,
-    padding: 12,
-  },
-  captionText: { color: colors.text, fontSize: 12, lineHeight: 19 },
-  archiveStrip: { flexDirection: 'row', alignItems: 'center' },
-  archiveCol: { flex: 1, alignItems: 'center' },
-  archiveDiv: { width: StyleSheet.hairlineWidth, height: 26, backgroundColor: colors.surfaceBorder },
-  archiveLbl: { color: colors.textMuted, fontSize: 11 },
-  archiveVal: { color: colors.white, fontSize: 14, fontWeight: '700', marginTop: 3 },
 });
