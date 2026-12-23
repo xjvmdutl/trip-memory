@@ -1,377 +1,369 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateMacroTargets, remainingMacros, sumMacros } from '../src/utils/nutrition';
 import {
-  buildPlansFromPreset,
-  COMMON_EXERCISES,
-  createDefaultSchedule,
-  getSuggestedDays,
-  SPLIT_TEMPLATES,
-  updateDayPlanInSchedule,
-} from '../src/utils/splits';
-import { EXERCISE_VIDEOS, findExerciseVideo } from '../src/data/exerciseVideos';
+  computeBudgetSummary,
+  convertToKRW,
+  formatCurrency,
+  formatKRW,
+  getCurrencyPreset,
+} from '../src/utils/currency';
+import { computeSettlement } from '../src/utils/settlement';
+import { addDays, getDDayLabel, getTripDates, getTripNightsAndDays } from '../src/utils/date';
 import { extractJsonObject } from '../src/utils/jsonParser';
-import { buildMuscleMemoryContext } from '../src/utils/memoryBuilder';
-import { BUILT_IN_PERSONAS, formatPersonaTemplate, getPersonaById } from '../src/personas/builtInPersonas';
-import { getGrassGridDates } from '../src/utils/date';
-import {
-  buildProactiveMealRecommendation,
-  learnMealTimePatterns,
-} from '../src/utils/mealPattern';
-import type { BodyProfile, MealEntry, MuscleMemoryState } from '../src/types';
-import { computeWeeklySnapshot } from '../src/utils/weeklyReport';
-
-test('calculateMacroTargets computes sensible calorie & protein goals for cut vs bulk', () => {
-  const baseProfile: BodyProfile = {
-    nickname: '테스터',
-    heightCm: 175,
-    weightKg: 75,
-    age: 30,
-    sex: 'male',
-    goal: 'cut',
-    experience: 'intermediate',
-    bodyNotes: '',
-    injuries: '',
-  };
-
-  const cut = calculateMacroTargets(baseProfile, 4);
-  const bulk = calculateMacroTargets({ ...baseProfile, goal: 'bulk' }, 4);
-
-  assert.ok(bulk.calories > cut.calories, 'bulk calories should exceed cut calories');
-  assert.ok(cut.protein >= 150, 'cut protein should scale ~2.2g/kg');
-  assert.ok(cut.carbs > 0 && cut.fat > 0);
-});
-
-test('sumMacros and remainingMacros never return negative remaining values', () => {
-  const consumed = sumMacros([
-    {
-      id: 'm1',
-      date: '2026-12-17',
-      slot: 'breakfast',
-      title: '닭가슴살 샐러드',
-      macros: { calories: 500, protein: 45, carbs: 40, fat: 12 },
-      coachFeedback: '좋아요!',
-      createdAt: '2026-12-17T08:00:00Z',
-    },
-  ]);
-
-  assert.equal(consumed.calories, 500);
-  assert.equal(consumed.protein, 45);
-
-  const rem = remainingMacros(
-    { calories: 400, protein: 140, carbs: 200, fat: 60 },
-    consumed
-  );
-  assert.equal(rem.calories, 0);
-  assert.equal(rem.protein, 95);
-});
-
-test('split schedule builder maps weekly frequencies and presets cleanly', () => {
-  const days = getSuggestedDays(4);
-  assert.equal(days.length, 4);
-
-  const plans = buildPlansFromPreset('upper_lower', days);
-  assert.equal(Object.keys(plans).length, 4);
-  assert.ok(plans[days[0]].exercises.length >= 3);
-  assert.ok(plans[days[0]].exercises[0].breathingTip.length > 0);
-});
-
-test('extractJsonObject parses plain JSON, fenced JSON, and surrounding prose', () => {
-  const fenced = '여기 결과입니다!\n```json\n{"calories": 620, "protein": 42}\n```\n화이팅!';
-  const parsed = extractJsonObject<{ calories: number; protein: number }>(fenced);
-  assert.deepEqual(parsed, { calories: 620, protein: 42 });
-
-  const inline = '분석 결과: {"overallScore": 88, "breathingScore": 82} 끝.';
-  const parsedInline = extractJsonObject<{ overallScore: number; breathingScore: number }>(inline);
-  assert.deepEqual(parsedInline, { overallScore: 88, breathingScore: 82 });
-});
-
-test('buildMuscleMemoryContext injects injuries, body notes, and schedule', () => {
-  const state: MuscleMemoryState = {
-    profile: {
-      nickname: '준호',
-      heightCm: 178,
-      weightKg: 76,
-      age: 30,
-      sex: 'male',
-      goal: 'lean_bulk',
-      experience: 'intermediate',
-      bodyNotes: '대퇴골 길음',
-      injuries: '오른쪽 어깨 주의',
-    },
-    selectedPersonaId: 'iron_kim',
-    customPersonas: [],
-    schedule: createDefaultSchedule(),
-    meals: [],
-    formAnalyses: [],
-    workoutLogs: [],
-    chatMessages: [],
-    coachMemories: [{ id: 'm1', fact: '우유 마시면 배가 아픔', createdAt: '2026-01-01' }],
-    weeklyReports: [],
-    hasCompletedOnboarding: true,
-  };
-
-  const ctx = buildMuscleMemoryContext(state, '2026-12-17');
-  assert.ok(ctx.includes('준호'));
-  assert.ok(ctx.includes('대퇴골 길음'));
-  assert.ok(ctx.includes('오른쪽 어깨 주의'));
-  assert.ok(ctx.includes('주 3회'));
-  assert.ok(ctx.includes('우유 마시면 배가 아픔'));
-});
-
-test('built-in personas include extreme gym coach + templates + 12-week grass grid', () => {
-  assert.ok(BUILT_IN_PERSONAS.length >= 5);
-  const kim = getPersonaById('iron_kim');
-  assert.equal(kim.name, '김관장');
-  const msg = formatPersonaTemplate(kim.morningCheerTemplates[0], '하체');
-  assert.ok(msg.includes('하체'));
-
-  const grid = getGrassGridDates(12, '2026-12-17');
-  assert.equal(grid.length, 12);
-  assert.equal(grid[0].length, 7);
-});
-
-test('mealPattern learns eating times from accumulated logs and builds concrete portion pitch', () => {
-  const history: MealEntry[] = [
-    {
-      id: 'm1',
-      date: '2026-12-15',
-      slot: 'lunch',
-      title: '닭가슴살 도시락',
-      macros: { calories: 520, protein: 42, carbs: 58, fat: 10 },
-      coachFeedback: '좋음',
-      createdAt: new Date(2026, 11, 15, 12, 30).toISOString(),
-    },
-    {
-      id: 'm2',
-      date: '2026-12-16',
-      slot: 'lunch',
-      title: '닭가슴살 도시락',
-      macros: { calories: 510, protein: 40, carbs: 56, fat: 11 },
-      coachFeedback: '좋음',
-      createdAt: new Date(2026, 11, 16, 12, 50).toISOString(),
-    },
-  ];
-
-  const patterns = learnMealTimePatterns(history);
-  const lunch = patterns.find((p) => p.slot === 'lunch')!;
-  assert.equal(lunch.isLearned, true);
-  assert.equal(lunch.sampleCount, 2);
-  assert.equal(lunch.hour, 12);
-  assert.equal(lunch.minute, 40);
-
-  const rec = buildProactiveMealRecommendation({
-    allMeals: history,
-    todayMeals: [],
-    targets: { calories: 2300, protein: 150, carbs: 260, fat: 65 },
-    persona: getPersonaById('iron_kim'),
-    now: new Date(2026, 11, 17, 12, 10),
-  });
-
-  assert.equal(rec.targetSlot, 'lunch');
-  assert.equal(rec.scheduledTimeText, '12:40');
-  assert.ok(rec.concreteMenu.includes('닭가슴살'));
-  assert.ok(rec.personaPitch.includes('12:40'));
-});
-
-test('all 27 exercise videos are unique and match every exercise across all splits & Form Lab', () => {
-  assert.equal(EXERCISE_VIDEOS.length, 27);
-  const uniqueIds = new Set(EXERCISE_VIDEOS.map((v) => v.videoId));
-  assert.equal(uniqueIds.size, 27);
-
-  for (const tpl of SPLIT_TEMPLATES) {
-    for (const day of tpl.cycle) {
-      for (const ex of day.exercises) {
-        const match = findExerciseVideo(ex.name);
-        assert.ok(match, `Missing video match for split exercise: ${ex.name}`);
-      }
-    }
-  }
-
-  for (const exName of COMMON_EXERCISES) {
-    const match = findExerciseVideo(exName);
-    assert.ok(match, `Missing video match for common exercise: ${exName}`);
-  }
-
-  // Verify specific disambiguation
-  assert.equal(findExerciseVideo('불가리안 스플릿 스쿼트')?.videoId, 'ms7R7xb7cxw');
-  assert.equal(findExerciseVideo('덤벨 벤치프레스')?.videoId, 'EEV3rWVBgnc');
-  assert.equal(findExerciseVideo('바벨 벤치프레스')?.videoId, 'TK6Z_5u2wJw');
-  assert.equal(findExerciseVideo('루마니안 데드리프트')?.videoId, '7iy2XhMlrFU');
-  assert.equal(findExerciseVideo('컨벤셔널 데드리프트 (또는 랙풀)')?.videoId, 'nwUb5pMXKXg');
-});
-
-test('updateDayPlanInSchedule supports editing individual days to custom workouts or rest days', () => {
-  const base = createDefaultSchedule(); // Mon(1), Wed(3), Fri(5)
-  // Turn Tuesday(2) from rest day into custom workout
-  const addedTue = updateDayPlanInSchedule(base, 2, {
-    day: 2,
-    muscleGroup: '화요일 등 집중',
-    exercises: [
-      {
-        id: 'tue_1',
-        name: '랫풀다운',
-        sets: 4,
-        reps: '10회',
-        breathingTip: '당길 때 날숨',
-      },
-    ],
-  });
-  assert.equal(addedTue.preset, 'custom');
-  assert.equal(addedTue.weeklyTargetCount, 4);
-  assert.equal(addedTue.plansByDay[2]?.muscleGroup, '화요일 등 집중');
-  assert.ok(addedTue.activeDays.includes(2));
-
-  // Turn Friday(5) into rest day
-  const restFri = updateDayPlanInSchedule(addedTue, 5, null);
-  assert.equal(restFri.weeklyTargetCount, 3);
-  assert.equal(restFri.plansByDay[5], undefined);
-  assert.ok(!restFri.activeDays.includes(5));
-  assert.equal(restFri.plansByDay[2]?.muscleGroup, '화요일 등 집중');
-});
-
+import { BUILT_IN_PERSONAS, getPersonaById } from '../src/personas/builtInPersonas';
+import { createNewTrip, createSampleTokyoTrip } from '../src/utils/tripDefaults';
+import { buildTravelMemoryContext } from '../src/utils/travelMemoryBuilder';
 import {
   buildChatHistory,
-  buildCoachCheckIn,
+  buildTravelCheckIn,
   cleanTextForSpeech,
-  COACH_META_MARKER,
-  parseCoachReply,
+  parseTravelReply,
+  TRAVEL_META_MARKER,
   visibleStreamText,
-} from '../src/utils/coachChat';
-import type { ChatMessage } from '../src/types';
+} from '../src/utils/travelChat';
+import type { ChatMessage, ExpenseEntry, TravelMemoryState } from '../src/types';
+import {
+  formatRateTimestamp,
+  invertKRWRates,
+  isRateCacheStale,
+  roundExchangeRate,
+} from '../src/services/exchange/exchangeRateService';
+import {
+  buildGoogleMapsDayRouteUrl,
+  buildMapSearchUrl,
+  buildPlaceQuery,
+  isDomesticTrip,
+} from '../src/utils/mapLinks';
+import {
+  buildDemoDestinationRecommendations,
+  buildDemoPhotoDiaryCaption,
+  buildDemoPlanBForDay,
+} from '../src/services/ai/demoFallback';
+import {
+  buildFullTripExportText,
+  computeTripBudgetIntelligence,
+  getTransferKey,
+  getUnbookedItineraryItems,
+} from '../src/utils/tripAnalytics';
 
-test('parseCoachReply splits visible text from actions + suggestions and sanitizes them', () => {
-  const raw = `좋아요! 닭가슴살 샐러드 기록해둘게요.\n${COACH_META_MARKER}{"actions":[{"type":"log_meal","slot":"lunch","title":"닭가슴살 샐러드","calories":420,"protein":38,"carbs":20,"fat":12},{"type":"remember","fact":"우유 마시면 배가 아픔"},{"type":"hack"}],"suggestions":["저녁 추천해줘","고마워","오늘 하체 맞지?","4번째"]}`;
-  const parsed = parseCoachReply(raw);
-  assert.equal(parsed.text, '좋아요! 닭가슴살 샐러드 기록해둘게요.');
-  assert.equal(parsed.actions.length, 2);
-  assert.deepEqual(parsed.actions[0], {
-    type: 'log_meal', slot: 'lunch', title: '닭가슴살 샐러드', calories: 420, protein: 38, carbs: 20, fat: 12,
-  });
-  assert.equal(parsed.suggestions.length, 3);
-
-  const plain = parseCoachReply('그냥 답변');
-  assert.equal(plain.text, '그냥 답변');
-  assert.equal(plain.actions.length, 0);
-
-  const broken = parseCoachReply(`답변\n${COACH_META_MARKER}{not json`);
-  assert.equal(broken.text, '답변');
-  assert.equal(broken.actions.length, 0);
+test('currency conversion and formatting handle KRW and foreign currencies cleanly', () => {
+  assert.equal(convertToKRW(1000, 9.3), 9300);
+  assert.equal(convertToKRW(-50, 9.3), 0);
+  assert.equal(formatKRW(1250000), '1,250,000원');
+  assert.equal(formatCurrency(1800, 'JPY'), '¥1,800');
+  assert.equal(formatCurrency(12.5, 'USD'), '$12.50');
+  assert.equal(getCurrencyPreset('jpy').symbol, '¥');
 });
 
-test('buildChatHistory drops errors, labels other trainers, starts with user and ends on assistant', () => {
-  const persona = BUILT_IN_PERSONAS[0];
-  const other = BUILT_IN_PERSONAS[1];
-  const base = { createdAt: new Date().toISOString() };
-  const msgs: ChatMessage[] = [
-    { id: '1', role: 'assistant', content: '체크인', personaId: persona.id, ...base },
-    { id: '2', role: 'user', content: '안녕', personaId: persona.id, ...base },
-    { id: '3', role: 'assistant', content: '⚠️ 실패', personaId: persona.id, isError: true, ...base },
-    { id: '4', role: 'user', content: '다시', personaId: persona.id, ...base },
-    { id: '5', role: 'assistant', content: '반가워요', personaId: other.id, ...base },
-    { id: '6', role: 'user', content: '고마워', personaId: persona.id, ...base },
+test('computeBudgetSummary aggregates category spending and detects budget overrun', () => {
+  const expenses: ExpenseEntry[] = [
+    {
+      id: 'e1',
+      date: '2026-12-30',
+      title: '라멘',
+      category: 'food',
+      amountOriginal: 2000,
+      currency: 'JPY',
+      amountKRW: 18600,
+      paidBy: '나',
+      splitAmong: ['나', '민지'],
+      paymentMethod: 'card',
+      createdAt: '',
+    },
+    {
+      id: 'e2',
+      date: '2026-12-30',
+      title: '돈키호테',
+      category: 'shopping',
+      amountOriginal: 12000,
+      currency: 'JPY',
+      amountKRW: 111600,
+      paidBy: '민지',
+      splitAmong: ['나', '민지'],
+      paymentMethod: 'card',
+      createdAt: '',
+    },
   ];
-  const turns = buildChatHistory(msgs, persona, (id) => (id === other.id ? other.name : undefined));
-  assert.equal(turns[0].role, 'user');
-  assert.equal(turns[turns.length - 1].role, 'assistant');
-  assert.ok(turns.every((t) => !t.content.includes('⚠️')));
-  assert.ok(turns.some((t) => t.content.includes(`(이전 트레이너 ${other.name}의 답변)`)));
-  for (let i = 1; i < turns.length; i++) assert.ok(turns[i].role !== turns[i - 1].role);
+
+  const under = computeBudgetSummary(expenses, 200000);
+  assert.equal(under.totalSpentKRW, 130200);
+  assert.equal(under.remainingKRW, 69800);
+  assert.equal(under.overBudget, false);
+  assert.equal(under.byCategory.food, 18600);
+  assert.equal(under.byCategory.shopping, 111600);
+
+  const over = computeBudgetSummary(expenses, 100000);
+  assert.equal(over.overBudget, true);
+  assert.equal(over.remainingKRW, -30200);
 });
 
-test('buildCoachCheckIn produces context-aware greeting and quick replies', () => {
-  const state: MuscleMemoryState = {
-    profile: { nickname: '준호', heightCm: 178, weightKg: 75, age: 30, sex: 'male', goal: 'cut', experience: 'intermediate', bodyNotes: '', injuries: '' },
-    selectedPersonaId: BUILT_IN_PERSONAS[0].id,
+test('computeSettlement computes fair split and minimal transfers across 3 companions', () => {
+  const expenses: ExpenseEntry[] = [
+    {
+      id: 'e1',
+      date: '2026-12-30',
+      title: '호텔',
+      category: 'stay',
+      amountOriginal: 300000,
+      currency: 'KRW',
+      amountKRW: 300000,
+      paidBy: '나',
+      splitAmong: ['나', '민지', '철수'],
+      paymentMethod: 'card',
+      createdAt: '',
+    },
+    {
+      id: 'e2',
+      date: '2026-12-30',
+      title: '저녁 식사',
+      category: 'food',
+      amountOriginal: 90000,
+      currency: 'KRW',
+      amountKRW: 90000,
+      paidBy: '민지',
+      splitAmong: ['나', '민지', '철수'],
+      paymentMethod: 'card',
+      createdAt: '',
+    },
+  ];
+
+  // Total 390,000 => 130,000 each
+  // 나 paid 300k (+170k), 민지 paid 90k (-40k), 철수 paid 0 (-130k)
+  const result = computeSettlement(expenses, ['나', '민지', '철수']);
+  assert.equal(result.totalKRW, 390000);
+  assert.equal(result.transfers.length, 2);
+
+  const fromChulsoo = result.transfers.find((t) => t.from === '철수');
+  const fromMinji = result.transfers.find((t) => t.from === '민지');
+  assert.equal(fromChulsoo?.to, '나');
+  assert.equal(fromChulsoo?.amountKRW, 130000);
+  assert.equal(fromMinji?.to, '나');
+  assert.equal(fromMinji?.amountKRW, 40000);
+});
+
+test('date helpers compute trip range, nights/days, and D-day accurately', () => {
+  const dates = getTripDates('2026-12-30', '2027-01-02');
+  assert.equal(dates.length, 4);
+  assert.equal(dates[0], '2026-12-30');
+  assert.equal(dates[3], '2027-01-02');
+
+  const dur = getTripNightsAndDays('2026-12-30', '2027-01-02');
+  assert.equal(dur.nights, 3);
+  assert.equal(dur.days, 4);
+  assert.equal(dur.label, '3박 4일');
+
+  assert.equal(getDDayLabel('2026-12-30', '2027-01-02', '2026-12-23'), 'D-7');
+  assert.equal(getDDayLabel('2026-12-30', '2027-01-02', '2026-12-31'), 'DAY 2');
+  assert.equal(getDDayLabel('2026-12-30', '2027-01-02', '2027-01-05'), '완료 +3일');
+  assert.equal(addDays('2026-12-30', 2), '2027-01-01');
+});
+
+test('extractJsonObject parses plain JSON, fenced JSON, and inline JSON', () => {
+  const fenced = '특가 분석:\n```json\n{"flightRange": "28~36만원", "estimatedKRW": 300000}\n```';
+  const parsed = extractJsonObject<{ flightRange: string; estimatedKRW: number }>(fenced);
+  assert.deepEqual(parsed, { flightRange: '28~36만원', estimatedKRW: 300000 });
+
+  const inline = '결과 {"headline":"도쿄 완주"} 끝';
+  assert.deepEqual(extractJsonObject<{ headline: string }>(inline), { headline: '도쿄 완주' });
+});
+
+test('buildTravelMemoryContext includes profile style, active trip, and learned memories', () => {
+  const trip = createSampleTokyoTrip('2026-12-23');
+  const state: TravelMemoryState = {
+    profile: {
+      nickname: '준호',
+      homeCurrency: 'KRW',
+      pace: 'relaxed',
+      budgetTier: 'moderate',
+      interests: ['food', 'photo'],
+      accommodationPref: '시부야 역세권',
+      dietaryAndNotes: '고수 못 먹음',
+    },
+    selectedPersonaId: 'pro_j',
     customPersonas: [],
-    schedule: createDefaultSchedule(),
-    meals: [],
-    formAnalyses: [],
-    workoutLogs: [],
+    trips: [trip],
+    activeTripId: trip.id,
     chatMessages: [],
-    coachMemories: [],
-    weeklyReports: [],
-    hasCompletedOnboarding: true,
+    travelMemories: [{ id: 'm1', fact: '창가 좌석 선호', createdAt: '2026-12-23' }],
   };
-  const persona = BUILT_IN_PERSONAS[0];
-  const evening = new Date(2026, 11, 16, 20, 0); // Wednesday evening
-  const res = buildCoachCheckIn(state, persona, evening);
-  assert.ok(res.text.startsWith(persona.emoji));
-  assert.ok(res.text.includes('기록'));
-  assert.ok(res.suggestions.length > 0 && res.suggestions.length <= 3);
+
+  const ctx = buildTravelMemoryContext(state);
+  assert.ok(ctx.includes('준호'));
+  assert.ok(ctx.includes('여유롭게'));
+  assert.ok(ctx.includes('고수 못 먹음'));
+  assert.ok(ctx.includes('창가 좌석 선호'));
+  assert.ok(ctx.includes('도쿄'));
 });
 
-test('parseCoachReply accepts schedule actions and rejects invalid ones', () => {
-  const raw = `바꿨어요!\n${COACH_META_MARKER}${JSON.stringify({
+test('parseTravelReply extracts valid travel actions and ignores malformed ones', () => {
+  const raw = `기록해뒀어요!\n${TRAVEL_META_MARKER}${JSON.stringify({
     actions: [
-      { type: 'change_today_workout', muscleGroup: '상체', exercises: [{ name: '벤치프레스', sets: 4, reps: '8회', breathingTip: '밀 때 날숨' }, { name: '' }] },
-      { type: 'set_weekly_day', day: 3, rest: true },
-      { type: 'set_weekly_day', day: 9, muscleGroup: '등' },
-      { type: 'set_weekly_day', day: 5, rest: false, muscleGroup: '' },
-      { type: 'change_today_workout', muscleGroup: '하체', exercises: [] },
+      { type: 'log_expense', title: '이치란 라멘', category: 'food', amountOriginal: 1800, currency: 'JPY' },
+      { type: 'add_packing', name: '보조배터리', category: 'electronics', essential: true },
+      { type: 'add_itinerary', dayNumber: 2, time: '18:00', title: '시부야 스카이', category: 'spot', estimatedKRW: 24000 },
+      { type: 'add_prep', category: 'sim', title: '일본 eSIM', estimatedKRW: 12000 },
+      { type: 'remember', fact: '새벽 비행기 싫어함' },
+      { type: 'log_expense', title: 'invalid', amountOriginal: -10 },
+      { type: 'unknown' },
     ],
-    suggestions: [],
+    suggestions: ['오늘 남은 예산 알려줘', '내일 동선 점검해줘', '고마워', '초과'],
   })}`;
-  const parsed = parseCoachReply(raw);
-  assert.equal(parsed.actions.length, 2);
-  const today = parsed.actions[0];
-  assert.ok(today.type === 'change_today_workout' && today.exercises.length === 1);
-  const weekly = parsed.actions[1];
-  assert.ok(weekly.type === 'set_weekly_day' && weekly.day === 3 && weekly.rest === true);
+
+  const parsed = parseTravelReply(raw);
+  assert.equal(parsed.text, '기록해뒀어요!');
+  assert.equal(parsed.actions.length, 5);
+  assert.equal(parsed.suggestions.length, 3);
+  assert.equal(parsed.actions[0].type, 'log_expense');
+  assert.equal(parsed.actions[4].type, 'remember');
 });
 
-test('visibleStreamText hides the meta block even when the marker arrives in pieces', () => {
+test('visibleStreamText hides trailing meta marker even when partially streamed', () => {
   assert.equal(visibleStreamText('안녕하세요'), '안녕하세요');
-  assert.equal(visibleStreamText('안녕하세요\n[[MM'), '안녕하세요');
-  assert.equal(visibleStreamText('안녕하세요\n[[MM_META]]{"actions"'), '안녕하세요');
-  assert.equal(visibleStreamText('배열 [1]'), '배열 [1]');
+  assert.equal(visibleStreamText('안녕하세요\n[[TM'), '안녕하세요');
+  assert.equal(visibleStreamText('안녕하세요\n[[TM_META]]{"actions"'), '안녕하세요');
 });
 
-test('cleanTextForSpeech removes emoji and markdown', () => {
-  const out = cleanTextForSpeech('🔥 **오늘은 하체!** 💪 화이팅');
-  assert.ok(!out.includes('*'));
-  assert.ok(!out.includes('🔥') && !out.includes('💪'));
-  assert.ok(out.includes('오늘은 하체!'));
-});
+test('built-in personas, check-in, chat history, and new trip factory work seamlessly', () => {
+  assert.ok(BUILT_IN_PERSONAS.length >= 5);
+  const p0 = getPersonaById('pro_j');
+  const p1 = getPersonaById('deal_hunter');
+  assert.equal(p0.name, '플래너 J');
 
-test('computeWeeklySnapshot aggregates week-by-week workouts, nutrition, and form scores', () => {
-  const state: MuscleMemoryState = {
-    profile: { nickname: '준호', heightCm: 175, weightKg: 72, age: 30, sex: 'male', goal: 'lean_bulk', experience: 'intermediate', bodyNotes: '', injuries: '' },
-    selectedPersonaId: BUILT_IN_PERSONAS[0].id,
+  const newTrip = createNewTrip({
+    title: '제주 주말 힐링',
+    destination: '제주',
+    country: '한국',
+    startDate: '2026-12-26',
+    endDate: '2026-12-28',
+    currency: 'KRW',
+    companions: ['나', '지영'],
+  });
+  assert.equal(newTrip.itinerary.length, 3);
+  assert.ok(newTrip.packingList.length >= 5);
+  assert.ok(newTrip.postTripTasks.length >= 5);
+
+  const state: TravelMemoryState = {
+    profile: {
+      nickname: '준호',
+      homeCurrency: 'KRW',
+      pace: 'balanced',
+      budgetTier: 'moderate',
+      interests: ['food'],
+      accommodationPref: '',
+      dietaryAndNotes: '',
+    },
+    selectedPersonaId: p0.id,
     customPersonas: [],
-    schedule: createDefaultSchedule(),
-    meals: [
-      { id: 'm1', date: '2026-12-21', slot: 'lunch', title: '닭가슴살', macros: { calories: 600, protein: 50, carbs: 60, fat: 12 }, coachFeedback: '좋음', createdAt: '' },
-      { id: 'm2', date: '2026-12-22', slot: 'dinner', title: '연어', macros: { calories: 800, protein: 70, carbs: 50, fat: 22 }, coachFeedback: '좋음', createdAt: '' },
-      { id: 'm3', date: '2026-12-16', slot: 'lunch', title: '지난주 식단', macros: { calories: 900, protein: 40, carbs: 90, fat: 25 }, coachFeedback: '좋음', createdAt: '' },
-    ],
-    formAnalyses: [
-      { id: 'f1', date: '2026-12-22', exerciseName: '스쿼트', overallScore: 88, postureScore: 86, breathingScore: 90, cues: [], breathingGuide: '복압 유지', bodyTailoredTips: [], coachSummary: '좋음', analyzedWith: 'test', createdAt: '' },
-    ],
-    workoutLogs: [
-      { id: 'w1', date: '2026-12-21', muscleGroup: '밀기', exercises: [], completed: true },
-      { id: 'w2', date: '2026-12-23', muscleGroup: '당기기', exercises: [], completed: true },
-      { id: 'w3', date: '2026-12-16', muscleGroup: '하체', exercises: [], completed: true },
-    ],
+    trips: [newTrip],
+    activeTripId: newTrip.id,
     chatMessages: [],
-    coachMemories: [],
-    weeklyReports: [],
-    hasCompletedOnboarding: true,
+    travelMemories: [],
   };
 
-  const cur = computeWeeklySnapshot(state, 0, '2026-12-23');
-  assert.equal(cur.titleLabel, '이번 주');
-  assert.equal(cur.workoutCompleted, 2);
-  assert.equal(cur.workoutRate, 67);
-  assert.equal(cur.avgCalories, 700);
-  assert.equal(cur.avgProtein, 60);
-  assert.equal(cur.avgFormScore, 88);
-  assert.equal(cur.days.length, 7);
+  const checkIn = buildTravelCheckIn(state, p0);
+  assert.ok(checkIn.text.includes('제주 주말 힐링'));
+  assert.equal(checkIn.suggestions.length, 3);
 
-  const prev = computeWeeklySnapshot(state, -1, '2026-12-23');
-  assert.equal(prev.titleLabel, '지난 주');
-  assert.equal(prev.workoutCompleted, 1);
-  assert.equal(prev.avgCalories, 900);
-  assert.equal(prev.avgProtein, 40);
-  assert.equal(prev.avgFormScore, null);
+  const msgs: ChatMessage[] = [
+    { id: '1', role: 'assistant', content: '안녕', personaId: p0.id, createdAt: '' },
+    { id: '2', role: 'user', content: '특가 알려줘', personaId: p0.id, createdAt: '' },
+    { id: '3', role: 'assistant', content: '오류', personaId: p0.id, isError: true, createdAt: '' },
+    { id: '4', role: 'assistant', content: '화요일 추천!', personaId: p1.id, createdAt: '' },
+  ];
+  const history = buildChatHistory(msgs, p0, (id) => (id === p1.id ? p1.name : undefined));
+  assert.equal(history[0].role, 'user');
+  assert.equal(history[history.length - 1].role, 'assistant');
+  assert.ok(history.some((t) => t.content.includes('특가헌터 민수')));
+
+  const clean = cleanTextForSpeech('✈️ **도쿄 특가** 확인해봐요!');
+  assert.ok(!clean.includes('*') && clean.includes('도쿄 특가'));
+});
+
+test('live exchange rate utilities invert KRW rates, round sensibly, and detect staleness', () => {
+  const inverted = invertKRWRates({
+    JPY: 0.1075, // 1 KRW = 0.1075 JPY => 1 JPY ≈ 9.30 KRW
+    USD: 0.0007246, // 1 USD ≈ 1380.1 KRW
+    VND: 18.18, // 1 VND ≈ 0.055 KRW
+  });
+  assert.equal(inverted.KRW, 1);
+  assert.ok(inverted.JPY > 9.2 && inverted.JPY < 9.4);
+  assert.ok(inverted.USD > 1375 && inverted.USD < 1385);
+  assert.ok(inverted.VND > 0.05 && inverted.VND < 0.06);
+  assert.equal(roundExchangeRate(9.3456), 9.35);
+
+  assert.equal(isRateCacheStale(undefined), true);
+  assert.equal(
+    isRateCacheStale({
+      ratesToKRW: inverted,
+      updatedAt: new Date().toISOString(),
+      source: 'test',
+    }),
+    false
+  );
+  assert.ok(formatRateTimestamp(new Date().toISOString()).includes('기준'));
+});
+
+test('map link utilities build domestic/overseas search URLs and multi-stop Google Maps day routes', () => {
+  assert.equal(isDomesticTrip('한국', 'KRW'), true);
+  assert.equal(isDomesticTrip('일본', 'JPY'), false);
+
+  const q = buildPlaceQuery('도쿄', '시부야 스카이', '시부야');
+  assert.ok(q.includes('도쿄') && q.includes('시부야 스카이'));
+
+  const gUrl = buildMapSearchUrl('google', q);
+  assert.ok(gUrl.startsWith('https://www.google.com/maps/search/?api=1&query='));
+  assert.ok(buildMapSearchUrl('naver', '제주 성산일출봉').startsWith('https://map.naver.com/p/search/'));
+  assert.ok(buildMapSearchUrl('kakao', '제주 성산일출봉').startsWith('https://map.kakao.com/link/search/'));
+
+  const routeUrl = buildGoogleMapsDayRouteUrl('도쿄', [
+    { title: '츠타야 서점', location: '다이칸야마' },
+    { title: '스타벅스 리저브', location: '나카메구로' },
+    { title: '시부야 스카이', location: '시부야' },
+  ]);
+  if (!routeUrl) throw new Error('expected routeUrl');
+  assert.ok(routeUrl.startsWith('https://www.google.com/maps/dir/?api=1'));
+  assert.ok(routeUrl.includes('waypoints='));
+});
+
+test('destination recommender returns 3 tailored destinations matching budget and vibe', () => {
+  const budgetShort = buildDemoDestinationRecommendations({
+    days: 3,
+    budgetKRW: 700000,
+    vibe: 'budget_deal',
+  });
+  assert.equal(budgetShort.length, 3);
+  assert.ok(budgetShort.some((d) => d.destination === '제주' || d.destination === '후쿠오카'));
+
+  const longRelax = buildDemoDestinationRecommendations({
+    days: 6,
+    budgetKRW: 2000000,
+    vibe: 'relax',
+  });
+  assert.equal(longRelax.length, 3);
+  assert.ok(longRelax.every((d) => d.estimatedTotalKRW > 0 && d.reason.length > 0));
+});
+
+test('trip analytics computes daily pace, projected budget, unbooked reservations, and full export', () => {
+  const trip = createSampleTokyoTrip('2026-12-23');
+  const intel = computeTripBudgetIntelligence(trip, trip.startDate);
+  assert.equal(intel.remainingDays, 4);
+  assert.ok(intel.todaySpentKRW > 0);
+  assert.ok(intel.dailyAllowanceKRW > 0);
+  assert.ok(intel.projectedTotalKRW > intel.totalPrepPlannedKRW);
+
+  const unbooked = getUnbookedItineraryItems(trip);
+  assert.ok(unbooked.length >= 1);
+  assert.equal(unbooked[0].item.bookingNeeded, true);
+
+  const planB = buildDemoPlanBForDay({ trip, day: trip.itinerary[0], reason: '비 오는 날' });
+  assert.ok(planB.items.length >= 3);
+
+  const caption = buildDemoPhotoDiaryCaption(trip);
+  assert.ok(caption.includes('도쿄'));
+
+  const exported = buildFullTripExportText(trip);
+  assert.ok(exported.includes(trip.title));
+  assert.ok(exported.includes('정산 요약'));
+  assert.ok(exported.includes('일자별 일정'));
+  assert.equal(getTransferKey({ from: '민지', to: '나', amountKRW: 10000 }), '민지->나');
 });

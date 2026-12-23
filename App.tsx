@@ -12,30 +12,31 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from './src/store/AppContext';
 import { colors, spacing } from './src/theme/tokens';
 import { Icon, IconName } from './src/components/ui/Icons';
-import { AppTab, HomeScreen } from './src/screens/HomeScreen';
-import { MealsScreen } from './src/screens/MealsScreen';
-import { FormLabScreen } from './src/screens/FormLabScreen';
-import { ScheduleScreen } from './src/screens/ScheduleScreen';
+import { AppTab } from './src/components/TripSwitcherBar';
+import { PrepScreen } from './src/screens/PrepScreen';
+import { PlanScreen } from './src/screens/PlanScreen';
+import { LiveScreen } from './src/screens/LiveScreen';
+import { DoneScreen } from './src/screens/DoneScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 
 const TABS: Array<{ id: AppTab; label: string; icon: IconName }> = [
-  { id: 'home', label: '홈', icon: 'home' },
-  { id: 'meals', label: '식단', icon: 'meals' },
-  { id: 'form', label: '자세', icon: 'form' },
-  { id: 'schedule', label: '일정', icon: 'schedule' },
-  { id: 'chat', label: '대화', icon: 'chat' },
-  { id: 'settings', label: '프로필', icon: 'settings' },
+  { id: 'prep', label: '준비', icon: 'prep' },
+  { id: 'plan', label: '계획', icon: 'plan' },
+  { id: 'live', label: '여행', icon: 'live' },
+  { id: 'done', label: '완료', icon: 'done' },
+  { id: 'chat', label: 'AI', icon: 'chat' },
+  { id: 'settings', label: '설정', icon: 'settings' },
 ];
 
 const AppShell: React.FC = () => {
   const { isHydrated } = useApp();
-  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [activeTab, setActiveTab] = useState<AppTab>('prep');
 
   if (!isHydrated) {
     return (
       <View style={styles.loadingScreen}>
-        <Text style={styles.loadingLogo}>MuscleMemory</Text>
+        <Text style={styles.loadingLogo}>TripMemory</Text>
         <ActivityIndicator color={colors.textSecondary} style={{ marginTop: 14 }} />
       </View>
     );
@@ -46,10 +47,10 @@ const AppShell: React.FC = () => {
       <StatusBar style="light" />
       <View style={styles.frame}>
         <View style={styles.screenArea}>
-          {activeTab === 'home' && <HomeScreen onNavigate={setActiveTab} />}
-          {activeTab === 'meals' && <MealsScreen />}
-          {activeTab === 'form' && <FormLabScreen />}
-          {activeTab === 'schedule' && <ScheduleScreen />}
+          {activeTab === 'prep' && <PrepScreen onNavigate={setActiveTab} />}
+          {activeTab === 'plan' && <PlanScreen onNavigate={setActiveTab} />}
+          {activeTab === 'live' && <LiveScreen onNavigate={setActiveTab} />}
+          {activeTab === 'done' && <DoneScreen onNavigate={setActiveTab} />}
           {activeTab === 'chat' && <ChatScreen />}
           {activeTab === 'settings' && <SettingsScreen />}
         </View>
@@ -67,16 +68,11 @@ const AppShell: React.FC = () => {
               >
                 <Icon
                   name={tab.icon}
-                  size={23}
+                  size={22}
                   color={active ? colors.white : colors.textMuted}
                   filled={active}
                 />
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    active && styles.tabLabelActive,
-                  ]}
-                >
+                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
                   {tab.label}
                 </Text>
               </Pressable>

@@ -1,23 +1,23 @@
 {
   "expo": {
-    "name": "MuscleMemory",
-    "slug": "muscle-memory",
+    "name": "TripMemory",
+    "slug": "trip-memory",
     "version": "1.0.0",
-    "description": "Open-source BYOK/BYOA AI Personal Trainer App — Meal tracking, posture & breathing video coaching, and persona-driven workout scheduling with zero server cost.",
+    "description": "Open-source BYOK/BYOA AI Travel Companion App — Prep deals, style-matched daily itineraries, real-time expenses & packing, and post-trip settlement & photo archive with zero server cost.",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "scheme": "musclememory",
+    "scheme": "tripmemory",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.musclememory.app",
+      "bundleIdentifier": "dev.tripmemory.app",
       "infoPlist": {
-        "NSCameraUsageDescription": "식단 사진 촬영과 운동 자세 영상 녹화를 위해 카메라 접근 권한이 필요합니다.",
-        "NSPhotoLibraryUsageDescription": "식단 사진과 운동 영상을 불러와 AI 자세·영양 분석을 진행하기 위해 앨범 접근 권한이 필요합니다."
+        "NSCameraUsageDescription": "영수증 자동 인식과 여행 사진 기록을 위해 카메라 접근 권한이 필요합니다.",
+        "NSPhotoLibraryUsageDescription": "영수증 사진 분석과 여행 사진 베스트컷 정리를 위해 앨범 접근 권한이 필요합니다."
       }
     },
     "android": {
-      "package": "dev.musclememory.app",
+      "package": "dev.tripmemory.app",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -29,8 +29,8 @@
     "web": {
       "bundler": "metro",
       "favicon": "./assets/favicon.png",
-      "name": "MuscleMemory — Open-Source AI Trainer",
-      "shortName": "MuscleMemory",
+      "name": "TripMemory — BYOK AI Travel Companion",
+      "shortName": "TripMemory",
       "backgroundColor": "#000000",
       "themeColor": "#000000"
     },
@@ -39,8 +39,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "식단 사진과 운동 영상을 분석하기 위해 사진/영상 접근이 필요합니다.",
-          "cameraPermission": "식단과 운동 영상을 직접 촬영하기 위해 카메라 접근이 필요합니다."
+          "photosPermission": "영수증 분석과 여행 사진 정리를 위해 앨범 접근이 필요합니다.",
+          "cameraPermission": "영수증과 여행 사진을 촬영하기 위해 카메라 접근이 필요합니다."
         }
       ],
       [

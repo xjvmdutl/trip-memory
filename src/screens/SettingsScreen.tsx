@@ -24,19 +24,22 @@ import {
 import { Icon, StoryRing } from '../components/ui/Icons';
 import {
   AIProviderId,
-  BiologicalSex,
-  ExperienceLevel,
-  FitnessGoal,
-  TrainerPersona,
+  BudgetTier,
+  TravelInterest,
+  TravelPace,
+  TravelPersona,
 } from '../types';
 import { DEFAULT_MODELS } from '../services/storage/secureStorage';
 import { testAIConnection } from '../services/ai/client';
-import { calculateMacroTargets, GOAL_LABELS } from '../utils/nutrition';
 import { createId } from '../utils/date';
-import { syncWorkoutReminders } from '../services/notifications/reminderService';
+import {
+  BUDGET_TIER_LABELS,
+  INTEREST_LABELS,
+  PACE_LABELS,
+} from '../utils/tripDefaults';
 
 const PROVIDERS: Array<{ id: AIProviderId; label: string; badge: string }> = [
-  { id: 'gemini', label: 'Google Gemini', badge: '무료 · 영상 지원' },
+  { id: 'gemini', label: 'Google Gemini', badge: '무료 · 영수증 인식' },
   { id: 'openai', label: 'OpenAI', badge: 'GPT-6' },
   { id: 'anthropic', label: 'Anthropic', badge: 'Claude' },
   { id: 'custom', label: '커스텀 (BYOA)', badge: 'OpenRouter · Ollama' },
@@ -48,7 +51,7 @@ const MODEL_OPTIONS: Record<
 > = {
   gemini: [
     { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', desc: '추천 · 무료/빠름 · 사진 OK' },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: '무료 · 더 똑똑한 분석' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: '무료 · 더 똑똑한 일정 설계' },
     { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', desc: '무료 · 안정 모델' },
   ],
   openai: [
@@ -57,8 +60,8 @@ const MODEL_OPTIONS: Record<
     { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', desc: '유료 · 고정밀 비전' },
   ],
   anthropic: [
-    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', desc: '추천 · 유료 · 자연스러운 한국어' },
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', desc: '유료 · 가장 정밀한 코칭' },
+    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', desc: '추천 · 자연스러운 한국어' },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', desc: '유료 · 최고 정밀 설계' },
     { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', desc: '유료 · 빠르고 저렴' },
   ],
   custom: [
@@ -82,6 +85,17 @@ const CUSTOM_PRESETS = [
   },
 ];
 
+const ALL_INTERESTS: TravelInterest[] = [
+  'food',
+  'cafe',
+  'nature',
+  'culture',
+  'shopping',
+  'photo',
+  'nightlife',
+  'activity',
+];
+
 export const SettingsScreen: React.FC = () => {
   const {
     state,
@@ -93,6 +107,7 @@ export const SettingsScreen: React.FC = () => {
     selectPersona,
     upsertCustomPersona,
     deleteCustomPersona,
+    deleteTravelMemory,
     exportBackup,
     importBackup,
     resetAllData,
@@ -109,16 +124,16 @@ export const SettingsScreen: React.FC = () => {
   const [showPersonaForm, setShowPersonaForm] = useState(false);
   const [pName, setPName] = useState('');
   const [pTitle, setPTitle] = useState('');
-  const [pEmoji, setPEmoji] = useState('🏋️');
+  const [pEmoji, setPEmoji] = useState('✈️');
   const [pCatchphrase, setPCatchphrase] = useState('');
   const [pPrompt, setPPrompt] = useState('');
 
   const [backupText, setBackupText] = useState('');
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
 
-  const macroTargets = useMemo(
-    () => calculateMacroTargets(state.profile, state.schedule.weeklyTargetCount),
-    [state.profile, state.schedule.weeklyTargetCount]
+  const currentModelOption = useMemo(
+    () => MODEL_OPTIONS[aiConfig.provider].find((m) => m.id === aiConfig.model),
+    [aiConfig.provider, aiConfig.model]
   );
 
   const handleSelectProvider = async (provider: AIProviderId) => {
@@ -129,12 +144,6 @@ export const SettingsScreen: React.FC = () => {
     });
     setTestResult(null);
   };
-
-  const currentModelOption = useMemo(
-    () =>
-      MODEL_OPTIONS[aiConfig.provider].find((m) => m.id === aiConfig.model),
-    [aiConfig.provider, aiConfig.model]
-  );
 
   const handleSaveKey = async (rawKey: string) => {
     const cleaned = rawKey
@@ -177,9 +186,7 @@ export const SettingsScreen: React.FC = () => {
       const res = await testAIConnection(aiConfig, activePersona);
       setTestResult({
         ok: res.ok,
-        msg: res.ok
-          ? `${res.providerLabel} 연결 성공 · "${res.message}"`
-          : res.message,
+        msg: res.ok ? `${res.providerLabel} 연결 성공 · "${res.message}"` : res.message,
       });
       if (res.ok && aiConfig.demoMode) {
         await updateAIConfig({ demoMode: false });
@@ -189,44 +196,38 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
+  const toggleInterest = (interest: TravelInterest) => {
+    const has = state.profile.interests.includes(interest);
+    const next = has
+      ? state.profile.interests.filter((i) => i !== interest)
+      : [...state.profile.interests, interest];
+    updateProfile({ interests: next });
+  };
+
   const handleCreateCustomPersona = () => {
     if (!pName.trim() || !pPrompt.trim()) {
       Alert.alert('입력 필요', '캐릭터 이름과 말투/지시문을 입력해주세요.');
       return;
     }
-    const persona: TrainerPersona = {
+    const persona: TravelPersona = {
       id: createId('persona'),
       name: pName.trim(),
-      title: pTitle.trim() || '커스텀 트레이너',
-      emoji: pEmoji.trim() || '🏋️',
+      title: pTitle.trim() || '커스텀 여행 메이트',
+      emoji: pEmoji.trim() || '✈️',
       accentColor: colors.primary,
-      tagline: pCatchphrase.trim() || '나만의 맞춤형 트레이너',
+      tagline: pCatchphrase.trim() || '나만의 맞춤형 여행 파트너',
       toneDescription: '커스텀 캐릭터',
-      catchphrase: pCatchphrase.trim() || `${pName.trim()} 트레이너 출동!`,
+      catchphrase: pCatchphrase.trim() || `${pName.trim()} 출발합니다!`,
       systemPrompt: pPrompt.trim(),
-      morningCheerTemplates: [
-        `${pName.trim()}: 오늘 {muscle} 하는 날입니다! 지금 바로 시작해봅시다!`,
-      ],
-      eveningCheckTemplates: [
-        `${pName.trim()}: 오늘 {muscle} 체크 완료하셨나요?`,
-      ],
       isCustom: true,
     };
     upsertCustomPersona(persona);
     setPName('');
     setPTitle('');
-    setPEmoji('🏋️');
+    setPEmoji('✈️');
     setPCatchphrase('');
     setPPrompt('');
     setShowPersonaForm(false);
-  };
-
-  const handleSelectPersona = async (personaId: string) => {
-    selectPersona(personaId);
-    const chosen = allPersonas.find((p) => p.id === personaId);
-    if (chosen && state.schedule.reminderEnabled) {
-      await syncWorkoutReminders(state.schedule, chosen);
-    }
   };
 
   const handleExportBackup = async () => {
@@ -243,7 +244,7 @@ export const SettingsScreen: React.FC = () => {
     }
     if (Platform.OS !== 'web') {
       try {
-        await Share.share({ message: json, title: 'MuscleMemory 로컬 백업' });
+        await Share.share({ message: json, title: 'TripMemory 로컬 백업' });
         setBackupMsg('백업 데이터를 내보냈어요.');
         return;
       } catch {
@@ -258,19 +259,17 @@ export const SettingsScreen: React.FC = () => {
       importBackup(backupText);
       setBackupMsg('백업 복원이 완료됐어요.');
     } catch (err) {
-      setBackupMsg(
-        err instanceof Error ? err.message : 'JSON 형식을 확인해주세요.'
-      );
+      setBackupMsg(err instanceof Error ? err.message : 'JSON 형식을 확인해주세요.');
     }
   };
 
   const handleConfirmReset = () => {
     if (Platform.OS === 'web') {
       resetAllData();
-      setBackupMsg('모든 로컬 기록이 초기화됐어요.');
+      setBackupMsg('모든 로컬 여행 기록이 초기화됐어요.');
       return;
     }
-    Alert.alert('전체 초기화', '모든 식단·운동·자세 기록을 삭제할까요?', [
+    Alert.alert('전체 초기화', '모든 여행 기록과 설정을 초기화할까요?', [
       { text: '취소', style: 'cancel' },
       { text: '삭제', style: 'destructive', onPress: resetAllData },
     ]);
@@ -282,38 +281,38 @@ export const SettingsScreen: React.FC = () => {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Instagram Profile Header */}
+      {/* Profile Header */}
       <View style={styles.profileHeader}>
         <View style={styles.profileTop}>
-          <StoryRing size={68} active>
-            <PersonaAvatar persona={activePersona} size={66} />
+          <StoryRing size={66} active>
+            <PersonaAvatar persona={activePersona} size={64} />
           </StoryRing>
           <View style={styles.profileStats}>
             <View style={styles.profileStat}>
-              <Text style={styles.profileStatVal}>{macroTargets.calories}</Text>
-              <Text style={styles.profileStatLbl}>목표 kcal</Text>
+              <Text style={styles.profileStatVal}>{state.trips.length}</Text>
+              <Text style={styles.profileStatLbl}>여행</Text>
             </View>
             <View style={styles.profileStat}>
-              <Text style={styles.profileStatVal}>{macroTargets.protein}g</Text>
-              <Text style={styles.profileStatLbl}>단백질</Text>
+              <Text style={styles.profileStatVal}>{PACE_LABELS[state.profile.pace]}</Text>
+              <Text style={styles.profileStatLbl}>페이스</Text>
             </View>
             <View style={styles.profileStat}>
-              <Text style={styles.profileStatVal}>주 {state.schedule.weeklyTargetCount}회</Text>
-              <Text style={styles.profileStatLbl}>운동</Text>
+              <Text style={styles.profileStatVal}>{state.travelMemories.length}</Text>
+              <Text style={styles.profileStatLbl}>기억 취향</Text>
             </View>
           </View>
         </View>
-        <Text style={styles.profileName}>{state.profile.nickname || '회원님'}</Text>
+        <Text style={styles.profileName}>{state.profile.nickname || '여행자'}</Text>
         <Text style={styles.profileBio}>
-          {state.profile.heightCm}cm · {state.profile.weightKg}kg · {GOAL_LABELS[state.profile.goal]} · 담당 {activePersona.name}
+          {BUDGET_TIER_LABELS[state.profile.budgetTier]} · 담당 {activePersona.name}
         </Text>
       </View>
 
-      {/* 1. AI Connection */}
+      {/* 1. AI Connection (BYOK / BYOA) */}
       <Card>
         <SectionHeader
-          title="AI 연결"
-          subtitle="키는 기기 안에만 안전하게 보관돼요"
+          title="내 AI 연결 (BYOK / BYOA)"
+          subtitle="API 키는 기기 안에만 안전하게 저장돼요 (서버 0원)"
           right={
             <Pressable onPress={() => setShowGuide((v) => !v)} hitSlop={6}>
               <Text style={styles.linkText}>
@@ -371,10 +370,7 @@ export const SettingsScreen: React.FC = () => {
                 : null,
             ]}
           />
-          <Pressable
-            onPress={() => setShowApiKey((v) => !v)}
-            style={styles.inlineBtn}
-          >
+          <Pressable onPress={() => setShowApiKey((v) => !v)} style={styles.inlineBtn}>
             <Text style={styles.inlineBtnText}>{showApiKey ? '숨김' : '보기'}</Text>
           </Pressable>
           {aiConfig.apiKey ? (
@@ -391,21 +387,16 @@ export const SettingsScreen: React.FC = () => {
         </View>
 
         {aiConfig.apiKey ? (
-          aiConfig.provider === 'gemini' && !aiConfig.apiKey.startsWith('AIza') ? (
-            <Text style={styles.keyWarnText}>
-              Gemini 키는 "AIza"로 시작해야 해요. 키를 지우고 다시 넣어주세요.
-            </Text>
-          ) : (
-            <Text style={styles.keyOkText}>
-              {aiConfig.provider.toUpperCase()} 키 연결됨 ({aiConfig.apiKey.slice(0, 6)}... · {aiConfig.apiKey.length}자)
-            </Text>
-          )
+          <Text style={styles.keyOkText}>
+            {aiConfig.provider.toUpperCase()} 키 연결됨 ({aiConfig.apiKey.slice(0, 6)}... ·{' '}
+            {aiConfig.apiKey.length}자)
+          </Text>
         ) : null}
 
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.switchTitle}>체험 모드</Text>
-            <Text style={styles.switchSub}>키 없이 미리 써보기</Text>
+            <Text style={styles.switchSub}>API 키 없이 바로 써보기</Text>
           </View>
           <Toggle
             value={aiConfig.demoMode}
@@ -459,20 +450,10 @@ export const SettingsScreen: React.FC = () => {
                     onPress={() => handleSelectProvider(p.id)}
                     style={[styles.providerBtn, active && styles.providerBtnActive]}
                   >
-                    <Text
-                      style={[
-                        styles.providerName,
-                        active && { color: colors.black },
-                      ]}
-                    >
+                    <Text style={[styles.providerName, active && { color: colors.black }]}>
                       {p.label}
                     </Text>
-                    <Text
-                      style={[
-                        styles.providerBadge,
-                        active && { color: colors.surfaceMuted },
-                      ]}
-                    >
+                    <Text style={[styles.providerBadge, active && { color: colors.surfaceMuted }]}>
                       {p.badge}
                     </Text>
                   </Pressable>
@@ -481,10 +462,7 @@ export const SettingsScreen: React.FC = () => {
             </View>
 
             <Text style={[styles.label, { marginTop: spacing.md }]}>모델</Text>
-            <Pressable
-              onPress={() => setModelPickerOpen(true)}
-              style={styles.selectBox}
-            >
+            <Pressable onPress={() => setModelPickerOpen(true)} style={styles.selectBox}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.selectValue}>
                   {currentModelOption ? currentModelOption.label : aiConfig.model || '모델 선택'}
@@ -510,9 +488,7 @@ export const SettingsScreen: React.FC = () => {
 
             {aiConfig.provider === 'custom' ? (
               <>
-                <Text style={[styles.label, { marginTop: spacing.md }]}>
-                  커스텀 엔드포인트 URL
-                </Text>
+                <Text style={[styles.label, { marginTop: spacing.md }]}>커스텀 엔드포인트 URL</Text>
                 <View style={styles.presetRow}>
                   {CUSTOM_PRESETS.map((pr) => (
                     <Pressable
@@ -537,16 +513,11 @@ export const SettingsScreen: React.FC = () => {
                   autoCapitalize="none"
                   style={styles.input}
                 />
-
-                <Text style={[styles.label, { marginTop: spacing.sm }]}>
-                  추가 헤더 JSON (선택)
-                </Text>
+                <Text style={[styles.label, { marginTop: spacing.sm }]}>추가 헤더 JSON (선택)</Text>
                 <TextInput
                   value={aiConfig.customHeadersJson}
-                  onChangeText={(customHeadersJson) =>
-                    updateAIConfig({ customHeadersJson })
-                  }
-                  placeholder='{"X-Agent-Id": "trainer-01"}'
+                  onChangeText={(customHeadersJson) => updateAIConfig({ customHeadersJson })}
+                  placeholder='{"X-Agent-Id": "travel-01"}'
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize="none"
                   style={styles.input}
@@ -557,15 +528,103 @@ export const SettingsScreen: React.FC = () => {
         ) : null}
       </Card>
 
-      {/* 2. Trainer Personas */}
+      {/* 2. Travel Style Profile */}
       <Card>
         <SectionHeader
-          title="트레이너 캐릭터"
+          title="내 여행 스타일"
+          subtitle="여행 계획·특가 추천·준비물 생성에 자동 반영돼요"
+        />
+
+        <Text style={styles.label}>닉네임</Text>
+        <TextInput
+          value={state.profile.nickname}
+          onChangeText={(nickname) => updateProfile({ nickname })}
+          placeholder="여행자"
+          placeholderTextColor={colors.textMuted}
+          style={styles.input}
+        />
+
+        <Text style={[styles.label, { marginTop: spacing.md }]}>일정 페이스</Text>
+        <View style={styles.optionRow}>
+          {(['relaxed', 'balanced', 'packed'] as TravelPace[]).map((p) => {
+            const active = state.profile.pace === p;
+            return (
+              <Pressable
+                key={p}
+                onPress={() => updateProfile({ pace: p })}
+                style={[styles.optionBtn, active && styles.optionBtnActive]}
+              >
+                <Text style={[styles.optionText, active && styles.optionTextActive]}>
+                  {PACE_LABELS[p]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={[styles.label, { marginTop: spacing.md }]}>예산 성향</Text>
+        <View style={styles.optionRow}>
+          {(['budget', 'moderate', 'luxury'] as BudgetTier[]).map((b) => {
+            const active = state.profile.budgetTier === b;
+            return (
+              <Pressable
+                key={b}
+                onPress={() => updateProfile({ budgetTier: b })}
+                style={[styles.optionBtn, active && styles.optionBtnActive]}
+              >
+                <Text style={[styles.optionText, active && styles.optionTextActive]}>
+                  {BUDGET_TIER_LABELS[b]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={[styles.label, { marginTop: spacing.md }]}>관심사 (복수 선택)</Text>
+        <View style={styles.interestGrid}>
+          {ALL_INTERESTS.map((interest) => {
+            const active = state.profile.interests.includes(interest);
+            return (
+              <Pressable
+                key={interest}
+                onPress={() => toggleInterest(interest)}
+                style={[styles.interestChip, active && styles.optionBtnActive]}
+              >
+                <Text style={[styles.optionText, active && styles.optionTextActive]}>
+                  {INTEREST_LABELS[interest]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={[styles.label, { marginTop: spacing.md }]}>선호 숙소 스타일</Text>
+        <TextInput
+          value={state.profile.accommodationPref}
+          onChangeText={(accommodationPref) => updateProfile({ accommodationPref })}
+          placeholder="예: 역 도보 5분 이내, 조용하고 깨끗한 비즈니스 호텔"
+          placeholderTextColor={colors.textMuted}
+          style={styles.input}
+        />
+
+        <Text style={[styles.label, { marginTop: spacing.md }]}>식이 · 기피 사항 · 특이 메모</Text>
+        <TextInput
+          value={state.profile.dietaryAndNotes}
+          onChangeText={(dietaryAndNotes) => updateProfile({ dietaryAndNotes })}
+          placeholder="예: 고수/해산물 기피, 새벽 비행기 싫어함, 커피 매일 마심"
+          placeholderTextColor={colors.textMuted}
+          multiline
+          style={[styles.input, { minHeight: 58, textAlignVertical: 'top' }]}
+        />
+      </Card>
+
+      {/* 3. Travel Personas */}
+      <Card>
+        <SectionHeader
+          title="AI 여행 메이트 캐릭터"
           right={
             <Pressable onPress={() => setShowPersonaForm((v) => !v)} hitSlop={6}>
-              <Text style={styles.linkText}>
-                {showPersonaForm ? '취소' : '+ 만들기'}
-              </Text>
+              <Text style={styles.linkText}>{showPersonaForm ? '취소' : '+ 만들기'}</Text>
             </Pressable>
           }
         />
@@ -583,7 +642,7 @@ export const SettingsScreen: React.FC = () => {
               <TextInput
                 value={pName}
                 onChangeText={setPName}
-                placeholder="이름 (예: 철수 관장)"
+                placeholder="이름 (예: 도쿄 고수 수진)"
                 placeholderTextColor={colors.textMuted}
                 style={[styles.input, { flex: 1 }]}
               />
@@ -591,7 +650,7 @@ export const SettingsScreen: React.FC = () => {
             <TextInput
               value={pTitle}
               onChangeText={setPTitle}
-              placeholder="직함 (예: 크로스핏 코치)"
+              placeholder="직함 (예: 일본 로컬 미식 가이드)"
               placeholderTextColor={colors.textMuted}
               style={styles.input}
             />
@@ -605,16 +664,12 @@ export const SettingsScreen: React.FC = () => {
             <TextInput
               value={pPrompt}
               onChangeText={setPPrompt}
-              placeholder="말투와 성격 (예: 사투리를 쓰는 따뜻한 파워리프팅 코치)"
+              placeholder="말투와 성격 지시문"
               placeholderTextColor={colors.textMuted}
               multiline
               style={[styles.input, { minHeight: 72, textAlignVertical: 'top' }]}
             />
-            <Button
-              title="저장 & 적용"
-              size="sm"
-              onPress={handleCreateCustomPersona}
-            />
+            <Button title="저장 & 적용" size="sm" onPress={handleCreateCustomPersona} />
           </View>
         ) : null}
 
@@ -624,11 +679,8 @@ export const SettingsScreen: React.FC = () => {
             return (
               <Pressable
                 key={p.id}
-                onPress={() => handleSelectPersona(p.id)}
-                style={[
-                  styles.personaRow,
-                  idx > 0 && styles.personaRowBorder,
-                ]}
+                onPress={() => selectPersona(p.id)}
+                style={[styles.personaRow, idx > 0 && styles.personaRowBorder]}
               >
                 <StoryRing size={40} active={selected}>
                   <PersonaAvatar persona={p} size={38} />
@@ -652,164 +704,41 @@ export const SettingsScreen: React.FC = () => {
         </View>
       </Card>
 
-      {/* 3. Body Profile */}
-      <Card>
-        <SectionHeader title="내 몸 정보" />
-
-        <Text style={styles.label}>닉네임</Text>
-        <TextInput
-          value={state.profile.nickname}
-          onChangeText={(nickname) => updateProfile({ nickname })}
-          placeholder="회원님"
-          placeholderTextColor={colors.textMuted}
-          style={styles.input}
-        />
-
-        <View style={styles.tripleRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.label}>키 (cm)</Text>
-            <TextInput
-              value={String(state.profile.heightCm)}
-              onChangeText={(v) => updateProfile({ heightCm: Number(v) || 0 })}
-              keyboardType="numeric"
-              style={styles.input}
-            />
+      {/* 4. Learned Travel Memories */}
+      {state.travelMemories.length > 0 ? (
+        <Card>
+          <SectionHeader
+            title="AI가 기억 중인 내 취향"
+            subtitle="대화에서 자동으로 기억한 여행 정보"
+          />
+          <View style={{ gap: 6 }}>
+            {state.travelMemories.map((m) => (
+              <View key={m.id} style={styles.memRow}>
+                <Text style={styles.memText}>• {m.fact}</Text>
+                <Pressable onPress={() => deleteTravelMemory(m.id)} hitSlop={8}>
+                  <Icon name="trash" size={14} color={colors.textMuted} />
+                </Pressable>
+              </View>
+            ))}
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.label}>체중 (kg)</Text>
-            <TextInput
-              value={String(state.profile.weightKg)}
-              onChangeText={(v) => updateProfile({ weightKg: Number(v) || 0 })}
-              keyboardType="numeric"
-              style={styles.input}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.label}>나이</Text>
-            <TextInput
-              value={String(state.profile.age)}
-              onChangeText={(v) => updateProfile({ age: Number(v) || 0 })}
-              keyboardType="numeric"
-              style={styles.input}
-            />
-          </View>
-        </View>
+        </Card>
+      ) : null}
 
-        <Text style={[styles.label, { marginTop: spacing.md }]}>성별</Text>
-        <View style={styles.optionRow}>
-          {(
-            [
-              ['male', '남성'],
-              ['female', '여성'],
-              ['unspecified', '비공개'],
-            ] as Array<[BiologicalSex, string]>
-          ).map(([id, lbl]) => (
-            <Pressable
-              key={id}
-              onPress={() => updateProfile({ sex: id })}
-              style={[
-                styles.optionBtn,
-                state.profile.sex === id && styles.optionBtnActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.optionText,
-                  state.profile.sex === id && styles.optionTextActive,
-                ]}
-              >
-                {lbl}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={[styles.label, { marginTop: spacing.md }]}>운동 목표</Text>
-        <View style={styles.goalGrid}>
-          {(Object.keys(GOAL_LABELS) as FitnessGoal[]).map((g) => {
-            const active = state.profile.goal === g;
-            return (
-              <Pressable
-                key={g}
-                onPress={() => updateProfile({ goal: g })}
-                style={[styles.goalChip, active && styles.optionBtnActive]}
-              >
-                <Text
-                  style={[styles.optionText, active && styles.optionTextActive]}
-                >
-                  {GOAL_LABELS[g]}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Text style={[styles.label, { marginTop: spacing.md }]}>운동 경력</Text>
-        <View style={styles.optionRow}>
-          {(
-            [
-              ['beginner', '입문'],
-              ['intermediate', '중급'],
-              ['advanced', '고급'],
-            ] as Array<[ExperienceLevel, string]>
-          ).map(([id, lbl]) => (
-            <Pressable
-              key={id}
-              onPress={() => updateProfile({ experience: id })}
-              style={[
-                styles.optionBtn,
-                state.profile.experience === id && styles.optionBtnActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.optionText,
-                  state.profile.experience === id && styles.optionTextActive,
-                ]}
-              >
-                {lbl}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={[styles.label, { marginTop: spacing.md }]}>체형 · 가동성 메모</Text>
-        <TextInput
-          value={state.profile.bodyNotes}
-          onChangeText={(bodyNotes) => updateProfile({ bodyNotes })}
-          placeholder="예: 발목 유연성이 부족해 스쿼트 시 상체가 숙여짐"
-          placeholderTextColor={colors.textMuted}
-          multiline
-          style={[styles.input, { minHeight: 58, textAlignVertical: 'top' }]}
-        />
-
-        <Text style={[styles.label, { marginTop: spacing.md }]}>부상 · 통증 이력</Text>
-        <TextInput
-          value={state.profile.injuries}
-          onChangeText={(injuries) => updateProfile({ injuries })}
-          placeholder="예: 오른쪽 어깨 충돌증후군 기왕력"
-          placeholderTextColor={colors.textMuted}
-          multiline
-          style={[styles.input, { minHeight: 58, textAlignVertical: 'top' }]}
-        />
-      </Card>
-
-      {/* 4. Data Backup */}
+      {/* 5. Local Backup */}
       <Card style={{ borderBottomWidth: 0 }}>
-        <SectionHeader title="데이터 관리" subtitle="로컬 JSON 백업 및 복원" />
+        <SectionHeader title="데이터 관리" subtitle="서버 없이 로컬 JSON 백업 · 복원" />
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Button
-            title="백업 내보내기"
+            title="JSON 백업"
             variant="secondary"
             size="sm"
             onPress={handleExportBackup}
             style={{ flex: 1 }}
           />
           <Button
-            title="JSON 복원"
+            title="백업 복원"
             variant="secondary"
             size="sm"
-            disabled={!backupText.trim()}
             onPress={handleImportBackup}
             style={{ flex: 1 }}
           />
@@ -817,89 +746,72 @@ export const SettingsScreen: React.FC = () => {
         <TextInput
           value={backupText}
           onChangeText={setBackupText}
-          placeholder="백업 JSON이 표시되거나 복원할 JSON을 붙여넣으세요"
+          placeholder="백업 JSON이 표시되거나, 복원할 JSON을 붙여넣으세요"
           placeholderTextColor={colors.textMuted}
           multiline
-          style={[
-            styles.input,
-            { minHeight: 72, marginTop: spacing.sm, fontSize: 11, textAlignVertical: 'top' },
-          ]}
+          style={[styles.input, { minHeight: 72, marginTop: 8, textAlignVertical: 'top' }]}
         />
         {backupMsg ? <Text style={styles.backupMsg}>{backupMsg}</Text> : null}
-
         <Button
-          title="모든 데이터 초기화"
+          title="모든 로컬 데이터 초기화"
           variant="danger"
           size="sm"
           onPress={handleConfirmReset}
-          style={{ marginTop: spacing.md }}
+          style={{ marginTop: 12 }}
         />
       </Card>
 
-      {/* Model Picker Bottom Sheet */}
+      {/* Model Picker Modal */}
       <Modal
         visible={modelPickerOpen}
         transparent
         animationType="slide"
         onRequestClose={() => setModelPickerOpen(false)}
       >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setModelPickerOpen(false)}
-        >
-          <Pressable style={styles.modalSheet} onPress={() => {}}>
-            <View style={styles.sheetHandle} />
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {aiConfig.provider.toUpperCase()} 모델
-              </Text>
+              <Text style={styles.modalTitle}>모델 선택</Text>
               <Pressable onPress={() => setModelPickerOpen(false)} hitSlop={8}>
                 <Icon name="close" size={20} color={colors.textSecondary} />
               </Pressable>
             </View>
-
-            <View style={styles.modelList}>
-              {MODEL_OPTIONS[aiConfig.provider].map((m) => {
-                const active = !customModelMode && aiConfig.model === m.id;
+            <View style={{ gap: 8 }}>
+              {MODEL_OPTIONS[aiConfig.provider].map((opt) => {
+                const selected = aiConfig.model === opt.id && !customModelMode;
                 return (
                   <Pressable
-                    key={m.id}
+                    key={opt.id}
                     onPress={() => {
                       setCustomModelMode(false);
-                      updateAIConfig({ model: m.id });
+                      updateAIConfig({ model: opt.id });
                       setModelPickerOpen(false);
                     }}
-                    style={styles.modelRow}
+                    style={[styles.modelOpt, selected && styles.modelOptActive]}
                   >
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.modelTitle}>{m.label}</Text>
-                      <Text style={styles.modelDesc}>{m.desc}</Text>
+                      <Text style={styles.modelOptTitle}>{opt.label}</Text>
+                      <Text style={styles.modelOptDesc}>{opt.desc}</Text>
                     </View>
-                    {active ? (
-                      <Icon name="check" size={18} color={colors.primary} strokeWidth={2.4} />
-                    ) : null}
+                    {selected ? <Icon name="check" size={18} color={colors.primary} /> : null}
                   </Pressable>
                 );
               })}
-
               <Pressable
                 onPress={() => {
                   setCustomModelMode(true);
                   setModelPickerOpen(false);
                 }}
-                style={styles.modelRow}
+                style={styles.modelOpt}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.modelTitle}>모델 ID 직접 입력</Text>
-                  <Text style={styles.modelDesc}>목록에 없는 모델 ID 지정</Text>
+                  <Text style={styles.modelOptTitle}>직접 입력...</Text>
+                  <Text style={styles.modelOptDesc}>원하는 모델 ID 직접 지정</Text>
                 </View>
-                {customModelMode ? (
-                  <Icon name="check" size={18} color={colors.primary} strokeWidth={2.4} />
-                ) : null}
               </Pressable>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
     </ScrollView>
   );
@@ -907,71 +819,65 @@ export const SettingsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  content: { paddingBottom: 36 },
+  content: { paddingBottom: 40 },
   profileHeader: {
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.lg,
+    paddingVertical: spacing.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.surfaceBorder,
   },
-  profileTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xl,
-  },
-  profileStats: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
+  profileTop: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  profileStats: { flex: 1, flexDirection: 'row', justifyContent: 'space-around' },
   profileStat: { alignItems: 'center' },
-  profileStatVal: { color: colors.white, fontSize: 17, fontWeight: '700' },
+  profileStatVal: { color: colors.white, fontSize: 15, fontWeight: '700' },
   profileStatLbl: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-  profileName: { color: colors.white, fontSize: 15, fontWeight: '700', marginTop: 12 },
-  profileBio: { color: colors.textSecondary, fontSize: 12, marginTop: 3 },
+  profileName: { color: colors.white, fontSize: 16, fontWeight: '700', marginTop: 12 },
+  profileBio: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
   linkText: { color: colors.primary, fontSize: 13, fontWeight: '600' },
   guideBox: {
-    backgroundColor: colors.surfaceElevated,
+    backgroundColor: colors.surfaceSheet,
     borderRadius: radii.md,
-    padding: spacing.md,
-    gap: 4,
+    padding: 12,
     marginBottom: spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.surfaceBorder,
+    gap: 4,
   },
-  guideTitle: { color: colors.white, fontSize: 13, fontWeight: '600', marginBottom: 4 },
+  guideTitle: { color: colors.white, fontSize: 13, fontWeight: '700', marginBottom: 4 },
   guideStep: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
   label: { color: colors.textSecondary, fontSize: 12, fontWeight: '600', marginBottom: 6 },
+  keyInputRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   input: {
     backgroundColor: colors.surfaceElevated,
-    borderRadius: radii.md,
+    borderRadius: radii.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     color: colors.text,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontSize: 14,
+    fontSize: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.surfaceBorder,
   },
-  keyInputRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   inlineBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
     backgroundColor: colors.surfaceElevated,
-    borderRadius: radii.md,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    borderRadius: radii.sm,
   },
   inlineBtnText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
   keyOkText: { color: colors.success, fontSize: 12, marginTop: 6 },
-  keyWarnText: { color: colors.danger, fontSize: 12, marginTop: 6, lineHeight: 17 },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
     marginTop: spacing.md,
+    gap: 10,
   },
   switchTitle: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  switchSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  switchSub: { color: colors.textMuted, fontSize: 12 },
   testBox: {
-    marginTop: spacing.sm,
-    backgroundColor: colors.surfaceElevated,
-    borderRadius: radii.md,
-    padding: spacing.md,
+    marginTop: 10,
+    backgroundColor: colors.surfaceSheet,
+    padding: 10,
+    borderRadius: radii.sm,
   },
   testText: { fontSize: 12, lineHeight: 18 },
   advancedToggle: {
@@ -979,45 +885,68 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.surfaceBorder,
+    paddingVertical: 8,
   },
-  advancedToggleText: { color: colors.textSecondary, fontSize: 13, fontWeight: '500' },
-  advancedBox: { marginTop: spacing.md },
+  advancedToggleText: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
+  advancedBox: { marginTop: 8 },
   providerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   providerBtn: {
-    width: '48.5%',
+    width: '48%',
     backgroundColor: colors.surfaceElevated,
-    borderRadius: radii.md,
-    padding: 11,
+    borderRadius: radii.sm,
+    padding: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.surfaceBorder,
   },
-  providerBtnActive: { backgroundColor: colors.white },
-  providerName: { color: colors.white, fontSize: 13, fontWeight: '700' },
+  providerBtnActive: { backgroundColor: colors.white, borderColor: colors.white },
+  providerName: { color: colors.text, fontSize: 13, fontWeight: '700' },
   providerBadge: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
   selectBox: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surfaceElevated,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 11,
+    borderRadius: radii.sm,
+    padding: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.surfaceBorder,
   },
-  selectValue: { color: colors.white, fontSize: 14, fontWeight: '600' },
+  selectValue: { color: colors.text, fontSize: 13, fontWeight: '600' },
   selectSub: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
   presetRow: { flexDirection: 'row', gap: 6, marginBottom: 8 },
   smallChip: {
-    backgroundColor: colors.surfaceElevated,
-    paddingHorizontal: 11,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radii.full,
   },
-  smallChipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  smallChipText: { color: colors.text, fontSize: 11, fontWeight: '600' },
+  optionRow: { flexDirection: 'row', gap: 8 },
+  optionBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceElevated,
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.surfaceBorder,
+  },
+  optionBtnActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  optionText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  optionTextActive: { color: colors.white, fontWeight: '700' },
+  interestGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  interestChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.surfaceBorder,
+  },
   customPersonaBox: {
+    gap: 8,
     backgroundColor: colors.surfaceSheet,
     borderRadius: radii.md,
-    padding: spacing.md,
-    gap: 8,
+    padding: 12,
     marginBottom: spacing.md,
   },
   personaRow: {
@@ -1030,64 +959,48 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.surfaceBorder,
   },
-  personaRowName: { color: colors.white, fontSize: 14, fontWeight: '600' },
+  personaRowName: { color: colors.white, fontSize: 14, fontWeight: '700' },
   personaRowDesc: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
-  tripleRow: { flexDirection: 'row', gap: 8, marginTop: spacing.md },
-  optionRow: { flexDirection: 'row', gap: 6 },
-  optionBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: radii.full,
+  memRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceElevated,
+    justifyContent: 'space-between',
+    backgroundColor: colors.surfaceSheet,
+    padding: 10,
+    borderRadius: radii.sm,
+    gap: 8,
   },
-  goalGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  goalChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 13,
-    borderRadius: radii.full,
-    backgroundColor: colors.surfaceElevated,
-  },
-  optionBtnActive: { backgroundColor: colors.white },
-  optionText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-  optionTextActive: { color: colors.black, fontWeight: '700' },
+  memText: { color: colors.text, fontSize: 13, flex: 1 },
   backupMsg: { color: colors.primary, fontSize: 12, marginTop: 8 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
+    backgroundColor: 'rgba(0,0,0,0.72)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
     backgroundColor: colors.surfaceSheet,
     borderTopLeftRadius: radii.xl,
     borderTopRightRadius: radii.xl,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
-    paddingBottom: 32,
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.surfaceMuted,
-    alignSelf: 'center',
-    marginBottom: spacing.md,
+    padding: spacing.lg,
   },
   modalHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: spacing.md,
   },
   modalTitle: { color: colors.white, fontSize: 16, fontWeight: '700' },
-  modelList: {},
-  modelRow: {
+  modelOpt: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.surfaceBorder,
+    padding: 12,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceElevated,
   },
-  modelTitle: { color: colors.white, fontSize: 14, fontWeight: '600' },
-  modelDesc: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  modelOptActive: {
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  modelOptTitle: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  modelOptDesc: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
 });

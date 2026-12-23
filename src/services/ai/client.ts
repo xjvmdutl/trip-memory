@@ -1,36 +1,46 @@
 import {
   AIProviderConfig,
+  AreaRecommendation,
   ChatMessage,
-  FormCue,
-  Macros,
-  MealSlot,
-  MuscleMemoryState,
-  PlannedExercise,
-  TrainerPersona,
-  WeeklyReport,
+  DealBriefing,
+  DestinationRecommendation,
+  DestinationVibe,
+  ExpenseCategory,
+  ItineraryCategory,
+  ItineraryDay,
+  ItineraryItem,
+  PackingCategory,
+  PackingItem,
+  PrepCategory,
+  PrepItem,
+  TravelMemoryState,
+  TravelPersona,
+  Trip,
+  WrapUpReport,
 } from '../../types';
-import { createId, formatDateKey, getCurrentWeekRange, getDayOfWeek } from '../../utils/date';
+import { createId, getTripDates, getTripNightsAndDays } from '../../utils/date';
 import { extractJsonObject } from '../../utils/jsonParser';
-import { buildMuscleMemoryContext } from '../../utils/memoryBuilder';
+import { computeBudgetSummary, formatKRW } from '../../utils/currency';
+import { computeSettlement } from '../../utils/settlement';
 import {
   buildChatHistory,
-  buildCoachActionInstructions,
-  parseCoachReply,
-  ParsedCoachReply,
+  buildTravelActionInstructions,
+  ParsedTravelReply,
+  parseTravelReply,
   visibleStreamText,
-} from '../../utils/coachChat';
-import { calculateMacroTargets, remainingMacros, sumMacros } from '../../utils/nutrition';
-import {
-  buildProactiveMealRecommendation,
-  formatHourMinute,
-  learnMealTimePatterns,
-} from '../../utils/mealPattern';
-import { prepareVideoForAI, readUriAsBase64 } from '../video/frameExtractor';
+} from '../../utils/travelChat';
+import { buildTravelMemoryContext } from '../../utils/travelMemoryBuilder';
+import { readUriAsBase64 } from '../media/imageUtils';
 import {
   buildDemoChatReply,
-  buildDemoFormAnalysis,
-  buildDemoMealAnalysis,
-  buildDemoPivotWorkout,
+  buildDemoDestinationRecommendations,
+  buildDemoItinerary,
+  buildDemoPackingSuggestions,
+  buildDemoPhotoDiaryCaption,
+  buildDemoPlanBForDay,
+  buildDemoPrepBriefing,
+  buildDemoReceiptParse,
+  buildDemoWrapUpReport,
 } from './demoFallback';
 import { callAnthropic } from './providers/anthropic';
 import { callCustomAgent } from './providers/customAgent';
@@ -65,12 +75,12 @@ export async function runAICompletion(
 
 export async function testAIConnection(
   config: AIProviderConfig,
-  persona: TrainerPersona
+  persona: TravelPersona
 ): Promise<{ ok: boolean; message: string; providerLabel?: string }> {
   try {
     const res = await runAICompletion(config, {
       systemPrompt: persona.systemPrompt,
-      userPrompt: '연결 테스트입니다. 캐릭터 말투로 짧게 한 문장 인사해주세요.',
+      userPrompt: '연결 테스트입니다. 여행 메이트 캐릭터 말투로 짧게 한 문장 인사해주세요.',
       temperature: 0.7,
       maxTokens: 120,
     });
@@ -87,541 +97,619 @@ export async function testAIConnection(
   }
 }
 
-export async function analyzeMealWithAI(params: {
+/** Stage 1a: 여행 준비 — 내 스타일·기간·예산 기반 여행지 추천 */
+export async function recommendDestinationsWithAI(params: {
   config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-  slot: MealSlot;
-  description: string;
-  imageUri?: string;
-}): Promise<{
-  title: string;
-  macros: Macros;
-  coachFeedback: string;
-  isDemo: boolean;
-}> {
+  state: TravelMemoryState;
+  persona: TravelPersona;
+  days: number;
+  budgetKRW: number;
+  vibe: DestinationVibe;
+}): Promise<{ recommendations: DestinationRecommendation[]; isDemo: boolean }> {
   if (params.config.demoMode || !isAIConfigured(params.config)) {
-    const demo = buildDemoMealAnalysis({
-      slot: params.slot,
-      description: params.description,
-      hasPhoto: Boolean(params.imageUri),
-      persona: params.persona,
-    });
-    return { ...demo, isDemo: true };
+    return {
+      recommendations: buildDemoDestinationRecommendations({
+        days: params.days,
+        budgetKRW: params.budgetKRW,
+        vibe: params.vibe,
+      }),
+      isDemo: true,
+    };
   }
 
-  const attachments: MediaAttachment[] = [];
-  if (params.imageUri) {
-    const encoded = await readUriAsBase64(params.imageUri);
-    attachments.push({
-      kind: 'image',
-      mimeType: encoded.mimeType.startsWith('image/') ? encoded.mimeType : 'image/jpeg',
-      base64: encoded.base64,
-      label: '식단 사진',
-    });
-  }
+  const vibeLabel: Record<DestinationVibe, string> = {
+    relax: '휴양 · 힐링',
+    food_city: '맛집 · 도시 감성',
+    nature: '자연 · 풍경',
+    budget_deal: '가성비 · 특가 위주',
+  };
+  const month = new Date().getMonth() + 1;
+  const memory = buildTravelMemoryContext(params.state);
 
-  const memory = buildMuscleMemoryContext(params.state);
   const systemPrompt = `${params.persona.systemPrompt}
 
 ${memory}
 
-반드시 아래 JSON 형식으로만 응답하세요(추가 설명 금지):
+사용자의 여행 스타일, 일정 길이, 1인 예산, 원하는 분위기, 현재 계절(${month}월)을 고려해 한국 출발 기준 현실적인 여행지 3곳을 추천하세요.
+반드시 아래 JSON 형식으로만 응답하세요:
 {
-  "title": "음식 이름 요약 (한국어, 25자 이내)",
-  "calories": 숫자(kcal),
-  "protein": 숫자(g),
-  "carbs": 숫자(g),
-  "fat": 숫자(g),
-  "coachFeedback": "트레이너 캐릭터 말투로 2~3문장 식단 평가 및 다음 끼니 보완 팁"
+  "recommendations": [
+    {
+      "destination": "도시/지역명 (예: 후쿠오카)",
+      "country": "국가명 (예: 일본)",
+      "currency": "통화코드 (KRW|JPY|USD|EUR|TWD|THB|VND|SGD|GBP)",
+      "recommendedNights": 숙박일수숫자,
+      "estimatedTotalKRW": 1인총예상비용원화숫자,
+      "flightEstimateKRW": 왕복항공예상원화숫자,
+      "stayEstimateKRW": 전체숙박예상원화숫자,
+      "dealHighlight": "짧은 특가/시즌 포인트 (예: 화·수 LCC 20만원대)",
+      "reason": "사용자 스타일에 맞는 추천 이유 1~2문장",
+      "bestFor": "키워드 요약 (예: 미식 · 온천 · 가성비)"
+    }
+  ]
 }`;
 
-  const userPrompt = `끼니: ${params.slot}
-입력 내용: ${params.description || '첨부된 식단 사진을 분석해주세요.'}
-위 식단의 칼로리와 탄수화물/단백질/지방을 현실적으로 추정하고 캐릭터 말투로 코칭해주세요.`;
+  const userPrompt = `기간: ${params.days}일 (${Math.max(1, params.days - 1)}박 ${params.days}일)
+1인 예산: 약 ${formatKRW(params.budgetKRW)}
+원하는 분위기: ${vibeLabel[params.vibe]}
+지금 시기(${month}월) 기준으로 가기 좋은 여행지 3곳을 비용·특가 포인트와 함께 추천해주세요.`;
 
   const res = await runAICompletion(params.config, {
     systemPrompt,
     userPrompt,
-    attachments,
     expectJson: true,
-    maxTokens: 700,
+    maxTokens: 1200,
+    temperature: 0.7,
   });
 
   const parsed = extractJsonObject<{
-    title?: string;
-    calories?: number;
-    protein?: number;
-    carbs?: number;
-    fat?: number;
-    coachFeedback?: string;
+    recommendations?: Array<Partial<DestinationRecommendation>>;
   }>(res.text);
 
-  if (!parsed) {
+  if (!parsed || !Array.isArray(parsed.recommendations) || parsed.recommendations.length === 0) {
     return {
-      title: params.description || '기록된 식단',
-      macros: { calories: 500, protein: 28, carbs: 55, fat: 15 },
-      coachFeedback: res.text,
+      recommendations: buildDemoDestinationRecommendations({
+        days: params.days,
+        budgetKRW: params.budgetKRW,
+        vibe: params.vibe,
+      }),
       isDemo: false,
     };
   }
 
-  return {
-    title: parsed.title?.trim() || params.description || '기록된 식단',
-    macros: {
-      calories: Math.max(0, Math.round(Number(parsed.calories) || 0)),
-      protein: Math.max(0, Math.round(Number(parsed.protein) || 0)),
-      carbs: Math.max(0, Math.round(Number(parsed.carbs) || 0)),
-      fat: Math.max(0, Math.round(Number(parsed.fat) || 0)),
-    },
-    coachFeedback: parsed.coachFeedback?.trim() || '식단 기록 완료!',
-    isDemo: false,
-  };
+  const recommendations: DestinationRecommendation[] = parsed.recommendations
+    .filter((r) => r?.destination)
+    .slice(0, 3)
+    .map((r, idx) => ({
+      id: createId(`dest_${idx}`),
+      destination: String(r.destination).trim(),
+      country: String(r.country || '해외').trim(),
+      currency: String(r.currency || 'KRW').trim().toUpperCase().slice(0, 6),
+      recommendedNights: Math.max(1, Math.round(Number(r.recommendedNights) || Math.max(1, params.days - 1))),
+      estimatedTotalKRW: Math.max(0, Math.round(Number(r.estimatedTotalKRW) || params.budgetKRW)),
+      flightEstimateKRW: Math.max(0, Math.round(Number(r.flightEstimateKRW) || 0)),
+      stayEstimateKRW: Math.max(0, Math.round(Number(r.stayEstimateKRW) || 0)),
+      dealHighlight: String(r.dealHighlight || '특가 비교 추천').trim(),
+      reason: String(r.reason || '내 여행 스타일과 잘 맞는 여행지예요.').trim(),
+      bestFor: String(r.bestFor || vibeLabel[params.vibe]).trim(),
+    }));
+
+  return { recommendations, isDemo: false };
 }
 
-export async function suggestNextMealWithAI(params: {
+/** Stage 1: 여행 준비 — 지역·항공·숙소 시세 & 특가 타이밍 브리핑 + 추천 준비 항목 */
+export async function analyzePrepDealsWithAI(params: {
   config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-  dateKey: string;
-}): Promise<{ text: string; isDemo: boolean }> {
-  const targets = calculateMacroTargets(
-    params.state.profile,
-    params.state.schedule.weeklyTargetCount
-  );
-  const todayMeals = params.state.meals.filter((m) => m.date === params.dateKey);
-  const consumed = sumMacros(todayMeals);
-  const rem = remainingMacros(targets, consumed);
-  const proactive = buildProactiveMealRecommendation({
-    allMeals: params.state.meals,
-    todayMeals,
-    targets,
-    persona: params.persona,
-  });
-
+  state: TravelMemoryState;
+  trip: Trip;
+  persona: TravelPersona;
+  focusNote?: string;
+}): Promise<{ briefing: DealBriefing; suggestedPrepItems: PrepItem[]; isDemo: boolean }> {
   if (params.config.demoMode || !isAIConfigured(params.config)) {
-    const freqLine =
-      proactive.frequentFoods.length > 0
-        ? `\n평소 자주 드신 메뉴 참고: ${proactive.frequentFoods.join(', ')}`
-        : '';
-    return {
-      text: `${proactive.personaPitch}${freqLine}\n\n대안 메뉴: 연어 포케 볼(소스 절반) 또는 편의점 닭가슴살 1팩 + 햇반 + 삶은 계란 2개\n(API 키 연결 시 축적된 식단 기록을 AI가 더 정밀 분석해 추천해드려요!)`,
-      isDemo: true,
-    };
+    const demo = buildDemoPrepBriefing({ trip: params.trip, persona: params.persona });
+    return { ...demo, isDemo: true };
   }
 
-  const patternsText = learnMealTimePatterns(params.state.meals)
-    .map(
-      (p) =>
-        `${p.label} ${formatHourMinute(p.hour, p.minute)}(${
-          p.isLearned ? `기록 ${p.sampleCount}회 학습` : '기본값'
-        })`
-    )
-    .join(', ');
+  const dur = getTripNightsAndDays(params.trip.startDate, params.trip.endDate);
+  const memory = buildTravelMemoryContext(params.state);
 
-  const memory = buildMuscleMemoryContext(params.state, params.dateKey);
-  const res = await runAICompletion(params.config, {
-    systemPrompt: `${params.persona.systemPrompt}\n\n${memory}`,
-    userPrompt: `사용자의 학습된 식사 시간 패턴: ${patternsText}
-자주 먹은 음식 이력: ${proactive.frequentFoods.join(', ') || '아직 축적 중'}
-다가오는 끼니: ${proactive.slotLabel} (${proactive.scheduledTimeText})
-오늘 남은 목표 영양소: ${rem.calories}kcal (단백질 ${rem.protein}g, 탄수화물 ${rem.carbs}g, 지방 ${rem.fat}g).
-
-사용자의 식사 시간에 맞춰 "오늘은 닭가슴살 OOg이랑 햇반 O개 먹을 때야!"처럼 **구체적인 음식과 정확한 그램(g)/개수 분량**을 포함해 2가지 메뉴를 캐릭터 말투로 역추천해주세요.`,
-    maxTokens: 650,
-  });
-
-  return { text: res.text, isDemo: false };
-}
-
-export async function analyzeWorkoutFormWithAI(params: {
-  config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-  exerciseName: string;
-  videoUri?: string;
-  durationMs?: number;
-  userNotes?: string;
-}): Promise<{
-  overallScore: number;
-  postureScore: number;
-  breathingScore: number;
-  cues: FormCue[];
-  breathingGuide: string;
-  bodyTailoredTips: string[];
-  coachSummary: string;
-  thumbnailUri?: string;
-  analyzedWith: string;
-  isDemo: boolean;
-}> {
-  const preferNativeVideo = params.config.provider === 'gemini';
-  let extractedThumbnail: string | undefined;
-  let attachments: MediaAttachment[] = [];
-  let modeLabel = '텍스트 기반';
-
-  if (params.videoUri) {
-    try {
-      const prepared = await prepareVideoForAI({
-        videoUri: params.videoUri,
-        durationMs: params.durationMs,
-        preferNativeVideo: preferNativeVideo && !params.config.demoMode,
-        frameCount: 6,
-      });
-      extractedThumbnail = prepared.thumbnailUri;
-      attachments = prepared.attachments;
-      modeLabel =
-        prepared.mode === 'native_video'
-          ? '네이티브 영상 분석'
-          : `키프레임 ${prepared.frameCount}장 분석`;
-    } catch {
-      modeLabel = '텍스트 폴백';
-    }
-  }
-
-  if (params.config.demoMode || !isAIConfigured(params.config)) {
-    const demo = buildDemoFormAnalysis({
-      exerciseName: params.exerciseName,
-      bodyNotes: params.state.profile.bodyNotes,
-      injuries: params.state.profile.injuries,
-      persona: params.persona,
-    });
-    return {
-      ...demo,
-      thumbnailUri: extractedThumbnail,
-      analyzedWith: `데모 모드 (${modeLabel})`,
-      isDemo: true,
-    };
-  }
-
-  const memory = buildMuscleMemoryContext(params.state);
   const systemPrompt = `${params.persona.systemPrompt}
 
 ${memory}
 
-당신은 운동 영상/키프레임을 보고 **자세(관절 정렬, 무게중심, 가동범위)**와 **호흡(들숨 복압 브레이싱, 발살바 유지, 날숨 타이밍)**을 사용자의 체형·부상 이력에 맞춰 코칭하는 전문 트레이너입니다.
+당신은 여행 준비 단계에서 항공권·숙소·현지 교통/패스·eSIM 등의 현실적인 시세 범위와 특가 잡는 타이밍, 절약 꿀팁을 알려주는 전문가입니다.
 반드시 아래 JSON 형식으로만 응답하세요:
 {
-  "overallScore": 0~100 숫자,
-  "postureScore": 0~100 숫자,
-  "breathingScore": 0~100 숫자,
-  "cues": [
+  "summary": "캐릭터 말투로 이 여행지의 전체 예상 비용 및 특가 핵심 요약 2~3문장",
+  "flightRange": "항공권 왕복 예상 시세 및 특가 구간 (예: 왕복 28~42만원 / 특가 25만원대)",
+  "stayRange": "숙소 1박 및 전체 숙박 예상 시세",
+  "dailyFoodBudget": "1일 1인 식비·카페 예상 금액",
+  "recommendedAreas": [
     {
-      "timestamp": "0:02",
-      "severity": "good" | "caution" | "fix",
-      "focus": "posture" | "breathing" | "tempo",
-      "observation": "관찰된 동작/호흡 특징",
-      "correction": "즉시 적용할 구체적 교정 큐"
+      "name": "추천 숙소 권역/동네명 (예: 시부야 · 에비스)",
+      "vibe": "분위기 한 줄",
+      "avgNightKRW": "1박 평균 시세 (예: 15~20만원)",
+      "pros": "장점 한 줄",
+      "cons": "주의할 점 한 줄"
     }
   ],
-  "breathingGuide": "이 운동에 맞는 들숨-복압-날숨 1줄 리듬 가이드",
-  "bodyTailoredTips": ["사용자 체형/부상 이력 맞춤 팁 1", "맞춤 팁 2"],
-  "coachSummary": "트레이너 캐릭터 말투로 2~3문장 핵심 총평"
+  "bestTimingTips": ["특가/예약 타이밍 팁 1", "팁 2", "팁 3"],
+  "moneySavingTips": ["환전/패스/면세 등 비용 절약 팁 1", "팁 2", "팁 3"],
+  "suggestedPrepItems": [
+    {
+      "category": "flight" | "stay" | "pass" | "sim" | "insurance" | "etc",
+      "title": "추천 준비 항목명",
+      "provider": "추천 플랫폼 또는 항공사/패스명",
+      "estimatedKRW": 일반예상원화숫자,
+      "dealPriceKRW": 특가목표원화숫자,
+      "isHotDeal": true,
+      "dealNote": "특가 조건이나 예약 팁 1줄"
+    }
+  ]
 }`;
 
-  const userPrompt = `운동 종목: ${params.exerciseName}
-사용자 메모/불편감: ${params.userNotes || '없음'}
-첨부된 운동 영상(${modeLabel})을 분석해서 자세와 호흡 위주로 내 몸에 맞는 맞춤 티칭을 JSON으로 작성해주세요.`;
+  const userPrompt = `여행지: ${params.trip.destination} (${params.trip.country})
+기간: ${params.trip.startDate} ~ ${params.trip.endDate} (${dur.label})
+인원: ${params.trip.companions.length}명 | 총 예산: ${formatKRW(params.trip.totalBudgetKRW)}
+추가 요청: ${params.focusNote || '항공, 숙소, 핵심 패스 시세와 특가 잡는 팁 위주로 알려주세요.'}`;
 
   const res = await runAICompletion(params.config, {
     systemPrompt,
     userPrompt,
-    attachments,
     expectJson: true,
-    maxTokens: 1500,
-    temperature: 0.4,
+    maxTokens: 1400,
+    temperature: 0.5,
   });
 
   const parsed = extractJsonObject<{
-    overallScore?: number;
-    postureScore?: number;
-    breathingScore?: number;
-    cues?: FormCue[];
-    breathingGuide?: string;
-    bodyTailoredTips?: string[];
-    coachSummary?: string;
+    summary?: string;
+    flightRange?: string;
+    stayRange?: string;
+    dailyFoodBudget?: string;
+    recommendedAreas?: AreaRecommendation[];
+    bestTimingTips?: string[];
+    moneySavingTips?: string[];
+    suggestedPrepItems?: Array<{
+      category?: PrepCategory;
+      title?: string;
+      provider?: string;
+      estimatedKRW?: number;
+      dealPriceKRW?: number;
+      isHotDeal?: boolean;
+      dealNote?: string;
+    }>;
   }>(res.text);
 
   if (!parsed) {
+    const fallback = buildDemoPrepBriefing({ trip: params.trip, persona: params.persona });
     return {
-      overallScore: 78,
-      postureScore: 78,
-      breathingScore: 75,
-      cues: [
-        {
-          timestamp: '전체',
-          severity: 'caution',
-          focus: 'posture',
-          observation: '상세 분석 텍스트가 반환되었습니다.',
-          correction: res.text.slice(0, 260),
-        },
-      ],
-      breathingGuide: '하강 전 코로 360도 복압 세팅 → 전환점 유지 → 상승 후반 힘차게 날숨',
-      bodyTailoredTips: ['다음 촬영 시 측면 45도 각도에서 전신이 보이게 촬영하면 더 정밀합니다.'],
-      coachSummary: res.text,
-      thumbnailUri: extractedThumbnail,
-      analyzedWith: `${res.providerLabel} · ${modeLabel}`,
+      briefing: { ...fallback.briefing, summary: res.text, isDemo: false },
+      suggestedPrepItems: [],
       isDemo: false,
     };
   }
 
+  const validCats: PrepCategory[] = ['flight', 'stay', 'pass', 'sim', 'insurance', 'etc'];
+  const suggestedPrepItems: PrepItem[] = Array.isArray(parsed.suggestedPrepItems)
+    ? parsed.suggestedPrepItems
+        .filter((item) => item?.title)
+        .slice(0, 6)
+        .map((item) => ({
+          id: createId('prep'),
+          category: validCats.includes(item.category as PrepCategory)
+            ? (item.category as PrepCategory)
+            : 'etc',
+          title: String(item.title).trim(),
+          provider: item.provider?.trim(),
+          estimatedKRW: Math.max(0, Math.round(Number(item.estimatedKRW) || 0)),
+          dealPriceKRW: item.dealPriceKRW
+            ? Math.max(0, Math.round(Number(item.dealPriceKRW) || 0))
+            : undefined,
+          isHotDeal: Boolean(item.isHotDeal),
+          dealNote: item.dealNote?.trim(),
+          status: 'watching',
+        }))
+    : [];
+
   return {
-    overallScore: Math.min(100, Math.max(0, Math.round(Number(parsed.overallScore) || 80))),
-    postureScore: Math.min(100, Math.max(0, Math.round(Number(parsed.postureScore) || 80))),
-    breathingScore: Math.min(100, Math.max(0, Math.round(Number(parsed.breathingScore) || 78))),
-    cues: Array.isArray(parsed.cues) && parsed.cues.length > 0 ? parsed.cues : [],
-    breathingGuide:
-      parsed.breathingGuide?.trim() ||
-      '하강 전 복압 브레이싱 → 전환점 유지 → 상승 후반부 날숨',
-    bodyTailoredTips: Array.isArray(parsed.bodyTailoredTips)
-      ? parsed.bodyTailoredTips.filter(Boolean)
-      : [],
-    coachSummary: parsed.coachSummary?.trim() || '좋은 시도였습니다!',
-    thumbnailUri: extractedThumbnail,
-    analyzedWith: `${res.providerLabel} · ${modeLabel}`,
+    briefing: {
+      summary: parsed.summary?.trim() || '시세 브리핑이 준비됐어요.',
+      flightRange: parsed.flightRange?.trim() || '시즌별 변동',
+      stayRange: parsed.stayRange?.trim() || '지역별 상이',
+      dailyFoodBudget: parsed.dailyFoodBudget?.trim() || '1일 5~8만원',
+      recommendedAreas: Array.isArray(parsed.recommendedAreas)
+        ? parsed.recommendedAreas
+            .filter((a) => a?.name)
+            .slice(0, 3)
+            .map((a) => ({
+              name: String(a.name).trim(),
+              vibe: String(a.vibe || '').trim(),
+              avgNightKRW: String(a.avgNightKRW || '').trim(),
+              pros: String(a.pros || '').trim(),
+              cons: a.cons ? String(a.cons).trim() : undefined,
+            }))
+        : [],
+      bestTimingTips: Array.isArray(parsed.bestTimingTips)
+        ? parsed.bestTimingTips.filter(Boolean).slice(0, 4)
+        : [],
+      moneySavingTips: Array.isArray(parsed.moneySavingTips)
+        ? parsed.moneySavingTips.filter(Boolean).slice(0, 4)
+        : [],
+      updatedAt: new Date().toISOString(),
+      isDemo: false,
+    },
+    suggestedPrepItems,
     isDemo: false,
   };
 }
 
-export async function pivotTodayWorkoutWithAI(params: {
+/** Stage 2: 여행 계획 — 내 스타일에 맞춘 일자별 타임라인 자동 생성 */
+export async function generateItineraryWithAI(params: {
   config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-  todayMuscleGroup: string;
-  conditionNote: string;
-}): Promise<{
-  muscleGroup: string;
-  coachMessage: string;
-  exercises: PlannedExercise[];
-  isDemo: boolean;
-}> {
+  state: TravelMemoryState;
+  trip: Trip;
+  persona: TravelPersona;
+  extraRequest?: string;
+}): Promise<{ itinerary: ItineraryDay[]; isDemo: boolean }> {
   if (params.config.demoMode || !isAIConfigured(params.config)) {
-    const demo = buildDemoPivotWorkout({
-      muscleGroup: params.todayMuscleGroup,
-      condition: params.conditionNote,
-      persona: params.persona,
-    });
-    return { ...demo, isDemo: true };
+    return {
+      itinerary: buildDemoItinerary({
+        trip: params.trip,
+        profile: params.state.profile,
+        persona: params.persona,
+      }),
+      isDemo: true,
+    };
   }
 
-  const memory = buildMuscleMemoryContext(params.state);
+  const dates = getTripDates(params.trip.startDate, params.trip.endDate);
+  const memory = buildTravelMemoryContext(params.state);
+
   const systemPrompt = `${params.persona.systemPrompt}
 
 ${memory}
 
-사용자의 오늘 컨디션/통증에 맞춰 부상 없이 수행할 수 있도록 오늘 루틴을 안전하게 조절하세요.
+사용자의 여행 스타일(페이스, 관심사, 식이/기피사항, 예산)과 준비 완료된 항공/숙소 정보를 반영해 동선 낭비 없는 일자별 일정을 작성하세요.
 반드시 아래 JSON 형식으로만 응답하세요:
 {
-  "muscleGroup": "조절된 오늘 부위 제목",
-  "coachMessage": "캐릭터 말투로 컨디션 공감 + 조절 이유 2문장",
-  "exercises": [
+  "days": [
     {
-      "name": "운동명",
-      "sets": 3,
-      "reps": "10~12회",
-      "breathingTip": "호흡 팁 1줄"
+      "dayNumber": 1,
+      "theme": "그날의 테마 한 줄",
+      "items": [
+        {
+          "time": "10:00",
+          "title": "장소 또는 활동명",
+          "location": "지역/구역명",
+          "category": "spot" | "food" | "cafe" | "transit" | "stay" | "shopping" | "flight",
+          "estimatedKRW": 예상원화숫자,
+          "bookingNeeded": false,
+          "notes": "짧은 팁이나 추천 메뉴"
+        }
+      ]
+    }
+  ]
+}`;
+
+  const userPrompt = `${params.trip.destination} (${params.trip.country}) ${dates.length}일 일정 (${params.trip.startDate} ~ ${params.trip.endDate})을 내 스타일에 맞춰 Day 1부터 Day ${dates.length}까지 빠짐없이 짜주세요.
+추가 요청: ${params.extraRequest || '동선이 자연스럽고 현지 맛집과 휴식이 조화로운 일정으로 부탁해요.'}`;
+
+  const res = await runAICompletion(params.config, {
+    systemPrompt,
+    userPrompt,
+    expectJson: true,
+    maxTokens: 2400,
+    temperature: 0.6,
+  });
+
+  const parsed = extractJsonObject<{
+    days?: Array<{
+      dayNumber?: number;
+      theme?: string;
+      items?: Array<{
+        time?: string;
+        title?: string;
+        location?: string;
+        category?: ItineraryCategory;
+        estimatedKRW?: number;
+        bookingNeeded?: boolean;
+        notes?: string;
+      }>;
+    }>;
+  }>(res.text);
+
+  if (!parsed || !Array.isArray(parsed.days) || parsed.days.length === 0) {
+    return {
+      itinerary: buildDemoItinerary({
+        trip: params.trip,
+        profile: params.state.profile,
+        persona: params.persona,
+      }),
+      isDemo: false,
+    };
+  }
+
+  const validCats: ItineraryCategory[] = [
+    'spot',
+    'food',
+    'cafe',
+    'transit',
+    'stay',
+    'shopping',
+    'flight',
+  ];
+
+  const itinerary: ItineraryDay[] = dates.map((date, idx) => {
+    const matched = parsed.days?.find((d) => d.dayNumber === idx + 1) ?? parsed.days?.[idx];
+    const items = Array.isArray(matched?.items)
+      ? matched.items
+          .filter((it) => it?.title)
+          .slice(0, 10)
+          .map((it) => ({
+            id: createId(`it_${idx + 1}`),
+            time: String(it.time || '12:00').trim().slice(0, 10),
+            title: String(it.title).trim(),
+            location: it.location?.trim(),
+            category: validCats.includes(it.category as ItineraryCategory)
+              ? (it.category as ItineraryCategory)
+              : 'spot',
+            estimatedKRW: it.estimatedKRW
+              ? Math.max(0, Math.round(Number(it.estimatedKRW) || 0))
+              : undefined,
+            bookingNeeded: Boolean(it.bookingNeeded),
+            booked: false,
+            notes: it.notes?.trim(),
+            completed: false,
+          }))
+      : [];
+
+    return {
+      dayNumber: idx + 1,
+      date,
+      theme: matched?.theme?.trim() || `Day ${idx + 1} 일정`,
+      items,
+    };
+  });
+
+  return { itinerary, isDemo: false };
+}
+
+/** Stage 2b: 비 오는 날 / 컨디션 저하 시 해당 일자 플랜 B 대체 코스 생성 */
+export async function generatePlanBForDayWithAI(params: {
+  config: AIProviderConfig;
+  state: TravelMemoryState;
+  trip: Trip;
+  day: ItineraryDay;
+  persona: TravelPersona;
+  reason: string;
+}): Promise<{ theme: string; items: ItineraryItem[]; note: string; isDemo: boolean }> {
+  if (params.config.demoMode || !isAIConfigured(params.config)) {
+    return {
+      ...buildDemoPlanBForDay({
+        trip: params.trip,
+        day: params.day,
+        reason: params.reason,
+      }),
+      isDemo: true,
+    };
+  }
+
+  const memory = buildTravelMemoryContext(params.state);
+  const systemPrompt = `${params.persona.systemPrompt}
+
+${memory}
+
+특정 날에 비가 오거나 피곤할 때 쓸 수 있는 실내 중심/이동 최소화 플랜 B 대체 일정을 제안하세요.
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "theme": "플랜 B 테마 한 줄",
+  "note": "왜 이 대체 코스가 좋은지 1문장 설명",
+  "items": [
+    {
+      "time": "10:30",
+      "title": "장소 또는 활동명",
+      "location": "지역/구역",
+      "category": "spot" | "food" | "cafe" | "transit" | "stay" | "shopping" | "flight",
+      "estimatedKRW": 예상원화숫자,
+      "notes": "짧은 팁"
     }
   ]
 }`;
 
   const res = await runAICompletion(params.config, {
     systemPrompt,
-    userPrompt: `원래 오늘 예정 부위: ${params.todayMuscleGroup}\n오늘 컨디션/통증: ${params.conditionNote}\n안전하고 현실적인 3~4개 종목으로 대체 루틴을 짜주세요.`,
+    userPrompt: `${params.trip.destination} Day ${params.day.dayNumber} (${params.day.theme})의 대체 플랜 B를 짜주세요. 상황: ${params.reason}`,
     expectJson: true,
-    maxTokens: 900,
+    maxTokens: 1100,
+    temperature: 0.6,
   });
 
   const parsed = extractJsonObject<{
-    muscleGroup?: string;
-    coachMessage?: string;
-    exercises?: Array<{ name: string; sets: number; reps: string; breathingTip: string }>;
+    theme?: string;
+    note?: string;
+    items?: Array<Partial<ItineraryItem>>;
   }>(res.text);
 
-  if (!parsed || !Array.isArray(parsed.exercises) || parsed.exercises.length === 0) {
-    const fallback = buildDemoPivotWorkout({
-      muscleGroup: params.todayMuscleGroup,
-      condition: params.conditionNote,
-      persona: params.persona,
-    });
+  const validCats: ItineraryCategory[] = [
+    'spot',
+    'food',
+    'cafe',
+    'transit',
+    'stay',
+    'shopping',
+    'flight',
+  ];
+
+  if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) {
     return {
-      ...fallback,
-      coachMessage: parsed?.coachMessage || res.text || fallback.coachMessage,
+      ...buildDemoPlanBForDay({
+        trip: params.trip,
+        day: params.day,
+        reason: params.reason,
+      }),
       isDemo: false,
     };
   }
 
   return {
-    muscleGroup: parsed.muscleGroup || `${params.todayMuscleGroup} (컨디션 조절)`,
-    coachMessage: parsed.coachMessage || '컨디션에 맞게 안전하게 조절했어요!',
-    exercises: parsed.exercises.map((ex, i) => ({
-      id: createId(`piv_${i}`),
-      name: ex.name,
-      sets: Number(ex.sets) || 3,
-      reps: ex.reps || '10회',
-      breathingTip: ex.breathingTip || '힘 쓸 때 날숨, 내릴 때 들숨',
-      completed: false,
-    })),
+    theme: parsed.theme?.trim() || `Day ${params.day.dayNumber} 플랜 B`,
+    note: parsed.note?.trim() || '실내 위주의 여유로운 대체 코스예요.',
+    items: parsed.items
+      .filter((it) => it?.title)
+      .slice(0, 6)
+      .map((it) => ({
+        id: createId(`pb_${params.day.dayNumber}`),
+        time: String(it.time || '12:00').trim().slice(0, 10),
+        title: String(it.title).trim(),
+        location: it.location?.trim(),
+        category: validCats.includes(it.category as ItineraryCategory)
+          ? (it.category as ItineraryCategory)
+          : 'spot',
+        estimatedKRW: it.estimatedKRW
+          ? Math.max(0, Math.round(Number(it.estimatedKRW) || 0))
+          : undefined,
+        notes: it.notes?.trim(),
+      })),
     isDemo: false,
   };
 }
 
-export async function generateDailyCheerWithAI(params: {
+/** Stage 4b: 여행 사진 · 베스트컷 기반 SNS/일기 캡션 자동 생성 */
+export async function generatePhotoDiaryCaptionWithAI(params: {
   config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-}): Promise<{ text: string; isDemo: boolean }> {
-  const todayKey = formatDateKey();
-  const todayDow = getDayOfWeek(todayKey);
-  const plan = params.state.schedule.plansByDay[todayDow];
-  const muscle = plan?.muscleGroup ?? '회복 & 스트레칭';
-
+  state: TravelMemoryState;
+  trip: Trip;
+  persona: TravelPersona;
+}): Promise<{ caption: string; isDemo: boolean }> {
   if (params.config.demoMode || !isAIConfigured(params.config)) {
-    const templates = params.persona.morningCheerTemplates;
-    const raw = templates[Math.floor(Math.random() * templates.length)] ?? params.persona.catchphrase;
-    return {
-      text: raw.replace(/\{muscle\}/g, muscle),
-      isDemo: true,
-    };
+    return { caption: buildDemoPhotoDiaryCaption(params.trip), isDemo: true };
   }
 
-  const memory = buildMuscleMemoryContext(params.state, todayKey);
+  const best = params.trip.photos
+    .filter((p) => p.isBestShot)
+    .map((p) => p.caption)
+    .filter(Boolean);
+  const all = params.trip.photos
+    .map((p) => p.caption)
+    .filter(Boolean)
+    .slice(0, 8);
+
+  const memory = buildTravelMemoryContext(params.state);
   const res = await runAICompletion(params.config, {
     systemPrompt: `${params.persona.systemPrompt}\n\n${memory}`,
-    userPrompt: `오늘(${muscle}) 운동과 식단에 대한 짧고 강렬한 2문장 응원과 오늘의 핵심 팁 1가지를 캐릭터 말투로 말해주세요.`,
-    maxTokens: 280,
-    temperature: 0.85,
+    userPrompt: `이번 ${params.trip.title} 여행의 베스트컷/사진 메모(${(best.length > 0 ? best : all).join(', ') || params.trip.destination})를 바탕으로 인스타그램/여행 일기에 바로 올릴 수 있는 담백하고 감성적인 3~4줄 캡션과 해시태그 4개를 써주세요.`,
+    maxTokens: 350,
+    temperature: 0.8,
   });
 
-  return { text: res.text, isDemo: false };
+  return { caption: res.text.trim(), isDemo: false };
 }
 
-export async function generateWeeklyReportWithAI(params: {
+/** Stage 3a: 여행 중 — AI 맞춤 준비물 추천 */
+export async function generatePackingListWithAI(params: {
   config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-  anchorDateKey?: string;
-}): Promise<WeeklyReport> {
-  const anchorKey = params.anchorDateKey ?? formatDateKey();
-  const { start, end, dates } = getCurrentWeekRange(anchorKey);
-
-  const weekWorkouts = params.state.workoutLogs.filter(
-    (l) => l.completed && dates.includes(l.date)
-  );
-  const workoutRate = Math.min(
-    100,
-    Math.round((weekWorkouts.length / Math.max(1, params.state.schedule.weeklyTargetCount)) * 100)
-  );
-
-  const weekMeals = params.state.meals.filter((m) => dates.includes(m.date));
-  const mealDays = new Set(weekMeals.map((m) => m.date)).size;
-  const totalMacros = sumMacros(weekMeals);
-  const avgCalories = mealDays > 0 ? Math.round(totalMacros.calories / mealDays) : 0;
-  const avgProtein = mealDays > 0 ? Math.round(totalMacros.protein / mealDays) : 0;
-
-  const weekForms = params.state.formAnalyses.filter((f) => dates.includes(f.date));
-  const avgFormScore =
-    weekForms.length > 0
-      ? Math.round(weekForms.reduce((sum, f) => sum + f.overallScore, 0) / weekForms.length)
-      : null;
-
+  state: TravelMemoryState;
+  trip: Trip;
+  persona: TravelPersona;
+}): Promise<{ items: PackingItem[]; isDemo: boolean }> {
   if (params.config.demoMode || !isAIConfigured(params.config)) {
-    return {
-      id: createId('wk'),
-      weekStart: start,
-      weekEnd: end,
-      workoutRate,
-      avgProtein,
-      avgCalories,
-      avgFormScore,
-      summary: `${params.persona.emoji} 이번 주 운동 출석률 ${workoutRate}% (${weekWorkouts.length}/${params.state.schedule.weeklyTargetCount}회), 일 평균 단백질 ${avgProtein}g을 기록했습니다! 꾸준히 기록하는 습관 자체가 이미 상위 10%입니다.`,
-      highlights: [
-        `주간 운동 달성률 ${workoutRate}%`,
-        `식단 기록 ${weekMeals.length}끼 / 평균 단백질 ${avgProtein}g`,
-        avgFormScore !== null
-          ? `영상 자세 평균 ${avgFormScore}점`
-          : '다음 주엔 주력 운동 1종목 영상을 올려 자세·호흡 점검을 받아보세요!',
-      ],
-      nextWeekAction: '운동 예정일 전날 밤 가방 챙겨두고, 아침 단백질 30g부터 채워봅시다!',
-      createdAt: new Date().toISOString(),
-      personaId: params.persona.id,
-      isDemo: true,
-    };
+    return { items: buildDemoPackingSuggestions(params.trip), isDemo: true };
   }
 
-  const memory = buildMuscleMemoryContext(params.state, anchorKey);
+  const existing = params.trip.packingList.map((p) => p.name).join(', ');
+  const memory = buildTravelMemoryContext(params.state);
+
+  const systemPrompt = `${params.persona.systemPrompt}
+
+${memory}
+
+여행지, 계절(날짜), 일정, 사용자 스타일에 맞춰 빠뜨리기 쉬운 맞춤 준비물을 추천하세요. 이미 목록에 있는 항목은 중복 추천하지 마세요.
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "items": [
+    {
+      "category": "docs" | "clothes" | "electronics" | "toiletries" | "medicine" | "etc",
+      "name": "준비물 이름",
+      "quantity": 1,
+      "essential": true
+    }
+  ]
+}`;
+
+  const userPrompt = `여행지: ${params.trip.destination} (${params.trip.startDate} ~ ${params.trip.endDate})
+이미 있는 준비물: ${existing || '없음'}
+추가로 챙기면 좋은 핵심 준비물 6~10개를 추천해주세요.`;
+
   const res = await runAICompletion(params.config, {
-    systemPrompt: `${params.persona.systemPrompt}\n\n${memory}\n\n반드시 아래 JSON으로만 응답하세요:\n{"summary":"주간 총평 2~3문장","highlights":["잘한 점/지표 1","잘한 점/지표 2"],"nextWeekAction":"다음 주 최우선 실행 과제 1문장"}`,
-    userPrompt: `주간(${start}~${end}) 결산 데이터: 운동 달성률 ${workoutRate}% (${weekWorkouts.length}/${params.state.schedule.weeklyTargetCount}회), 기록된 식단 ${weekMeals.length}끼(${mealDays}일) 일평균 ${avgCalories}kcal / 단백질 ${avgProtein}g, 영상 자세 평균 ${avgFormScore ?? '미측정'}. 주간 리포트를 작성해주세요.`,
+    systemPrompt,
+    userPrompt,
     expectJson: true,
-    maxTokens: 700,
+    maxTokens: 900,
+    temperature: 0.5,
   });
 
   const parsed = extractJsonObject<{
-    summary?: string;
-    highlights?: string[];
-    nextWeekAction?: string;
+    items?: Array<{
+      category?: PackingCategory;
+      name?: string;
+      quantity?: number;
+      essential?: boolean;
+    }>;
   }>(res.text);
 
-  return {
-    id: createId('wk'),
-    weekStart: start,
-    weekEnd: end,
-    workoutRate,
-    avgProtein,
-    avgCalories,
-    avgFormScore,
-    summary: parsed?.summary?.trim() || res.text,
-    highlights:
-      Array.isArray(parsed?.highlights) && parsed.highlights.length > 0
-        ? parsed.highlights
-        : [`운동 달성률 ${workoutRate}%`, `평균 단백질 ${avgProtein}g`],
-    nextWeekAction:
-      parsed?.nextWeekAction?.trim() || '다음 주도 예정된 요일에 흔들림 없이 출석하세요!',
-    createdAt: new Date().toISOString(),
-    personaId: params.persona.id,
-    isDemo: false,
-  };
-}
-
-export async function sendCoachChatWithAI(params: {
-  config: AIProviderConfig;
-  state: MuscleMemoryState;
-  persona: TrainerPersona;
-  /** Prior messages, NOT including the message being sent now */
-  priorMessages: ChatMessage[];
-  personaNameById: (id: string) => string | undefined;
-  userMessage: string;
-  imageUri?: string;
-  /** Streaming callback (web only) with the visible text so far */
-  onDelta?: (visibleText: string) => void;
-}): Promise<ParsedCoachReply & { isDemo: boolean; streamed: boolean }> {
-  const todayKey = formatDateKey();
-  const todayDow = getDayOfWeek(todayKey);
-  const todayMuscle = params.state.schedule.plansByDay[todayDow]?.muscleGroup ?? '회복일';
-
-  if (params.config.demoMode || !isAIConfigured(params.config)) {
-    return {
-      text: buildDemoChatReply({
-        userMessage: params.userMessage,
-        persona: params.persona,
-        todayMuscle,
-      }),
-      actions: [],
-      suggestions: ['오늘 루틴 알려줘', '단백질 뭐 먹지?', '설정은 어디서 해?'],
-      isDemo: true,
-      streamed: false,
-    };
+  if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) {
+    return { items: buildDemoPackingSuggestions(params.trip), isDemo: false };
   }
 
-  const memory = buildMuscleMemoryContext(params.state, todayKey);
-  const history = buildChatHistory(
-    params.priorMessages,
-    params.persona,
-    params.personaNameById
-  );
-  const now = new Date();
-  const timeLine = `현재 시각: ${todayKey} ${String(now.getHours()).padStart(2, '0')}:${String(
-    now.getMinutes()
-  ).padStart(2, '0')}`;
+  const validCats: PackingCategory[] = [
+    'docs',
+    'clothes',
+    'electronics',
+    'toiletries',
+    'medicine',
+    'etc',
+  ];
+
+  const items: PackingItem[] = parsed.items
+    .filter((i) => i?.name)
+    .slice(0, 12)
+    .map((i) => ({
+      id: createId('pack'),
+      category: validCats.includes(i.category as PackingCategory)
+        ? (i.category as PackingCategory)
+        : 'etc',
+      name: String(i.name).trim(),
+      quantity: Math.max(1, Math.round(Number(i.quantity) || 1)),
+      essential: Boolean(i.essential),
+      packed: false,
+    }));
+
+  return { items, isDemo: false };
+}
+
+/** Stage 3b: 여행 중 — 영수증 사진 / 텍스트 AI 지출 자동 인식 */
+export async function parseReceiptWithAI(params: {
+  config: AIProviderConfig;
+  trip: Trip;
+  description: string;
+  imageUri?: string;
+}): Promise<{
+  title: string;
+  category: ExpenseCategory;
+  amountOriginal: number;
+  currency: string;
+  memo: string;
+  isDemo: boolean;
+}> {
+  if (params.config.demoMode || !isAIConfigured(params.config)) {
+    return {
+      ...buildDemoReceiptParse({
+        description: params.description,
+        currency: params.trip.currency,
+      }),
+      isDemo: true,
+    };
+  }
 
   const attachments: MediaAttachment[] = [];
   if (params.imageUri) {
@@ -630,27 +718,211 @@ export async function sendCoachChatWithAI(params: {
       kind: 'image',
       mimeType: encoded.mimeType.startsWith('image/') ? encoded.mimeType : 'image/jpeg',
       base64: encoded.base64,
-      label: '사용자가 보낸 사진',
+      label: '여행 영수증 사진',
     });
   }
+
+  const systemPrompt = `당신은 여행 영수증 및 지출 메모를 정확히 파싱하는 회계 도우미입니다.
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "title": "상호명 또는 지출 내용 요약 (한국어 25자 이내)",
+  "category": "food" | "transit" | "stay" | "shopping" | "activity" | "flight" | "etc",
+  "amountOriginal": 총결제금액숫자,
+  "currency": "통화코드(예: ${params.trip.currency} 또는 KRW)",
+  "memo": "주요 품목이나 특이사항 1줄"
+}`;
+
+  const userPrompt = `현재 여행지: ${params.trip.destination}, 기본 통화: ${params.trip.currency}
+메모: ${params.description || '첨부된 영수증 사진의 총 결제 금액과 상호를 읽어주세요.'}`;
+
+  const res = await runAICompletion(params.config, {
+    systemPrompt,
+    userPrompt,
+    attachments,
+    expectJson: true,
+    maxTokens: 500,
+    temperature: 0.2,
+  });
+
+  const parsed = extractJsonObject<{
+    title?: string;
+    category?: ExpenseCategory;
+    amountOriginal?: number;
+    currency?: string;
+    memo?: string;
+  }>(res.text);
+
+  const validCats: ExpenseCategory[] = [
+    'food',
+    'transit',
+    'stay',
+    'shopping',
+    'activity',
+    'flight',
+    'etc',
+  ];
+
+  if (!parsed) {
+    return {
+      ...buildDemoReceiptParse({
+        description: params.description,
+        currency: params.trip.currency,
+      }),
+      memo: res.text.slice(0, 120),
+      isDemo: false,
+    };
+  }
+
+  return {
+    title: parsed.title?.trim() || params.description || '영수증 지출',
+    category: validCats.includes(parsed.category as ExpenseCategory)
+      ? (parsed.category as ExpenseCategory)
+      : 'etc',
+    amountOriginal: Math.max(0, Number(parsed.amountOriginal) || 0),
+    currency: (parsed.currency?.trim().toUpperCase() || params.trip.currency).slice(0, 6),
+    memo: parsed.memo?.trim() || '',
+    isDemo: false,
+  };
+}
+
+/** Stage 4: 여행 완료 — AI 여행 결산 & 회고록 리포트 생성 */
+export async function generateWrapUpReportWithAI(params: {
+  config: AIProviderConfig;
+  state: TravelMemoryState;
+  trip: Trip;
+  persona: TravelPersona;
+}): Promise<WrapUpReport> {
+  if (params.config.demoMode || !isAIConfigured(params.config)) {
+    return buildDemoWrapUpReport({ trip: params.trip, persona: params.persona });
+  }
+
+  const budget = computeBudgetSummary(params.trip.expenses, params.trip.totalBudgetKRW);
+  const settlement = computeSettlement(params.trip.expenses, params.trip.companions);
+  const memory = buildTravelMemoryContext(params.state);
+
+  const photoCaptions = params.trip.photos
+    .slice(0, 10)
+    .map((p) => `${p.isBestShot ? '[베스트]' : ''}${p.caption || p.location || '사진'}`)
+    .join(', ');
+
+  const systemPrompt = `${params.persona.systemPrompt}
+
+${memory}
+
+여행을 마친 사용자에게 지출 결산, 정산 결과, 사진 추억을 엮어 따뜻한 여행 회고 리포트를 작성해주세요.
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "headline": "이 여행을 한 줄로 정의하는 제목",
+  "summary": "캐릭터 말투로 2~3문장 여행 총평",
+  "highlights": ["핵심 하이라이트/지표 1", "하이라이트 2", "하이라이트 3"],
+  "spendingInsight": "지출 패턴 분석 및 잘한 점/아쉬운 점 1~2문장",
+  "nextTripTip": "다음 여행을 위한 맞춤 팁 1문장"
+}`;
+
+  const userPrompt = `총 예산 ${formatKRW(params.trip.totalBudgetKRW)} 중 ${formatKRW(budget.totalSpentKRW)} 사용 (${params.trip.expenses.length}건).
+정산 송금: ${settlement.transfers.map((t) => `${t.from}→${t.to} ${formatKRW(t.amountKRW)}`).join(', ') || '없음'}
+사진 메모: ${photoCaptions || '아직 없음'}
+이 여행의 결산 리포트를 JSON으로 작성해주세요.`;
+
+  const res = await runAICompletion(params.config, {
+    systemPrompt,
+    userPrompt,
+    expectJson: true,
+    maxTokens: 900,
+    temperature: 0.7,
+  });
+
+  const parsed = extractJsonObject<{
+    headline?: string;
+    summary?: string;
+    highlights?: string[];
+    spendingInsight?: string;
+    nextTripTip?: string;
+  }>(res.text);
+
+  return {
+    headline: parsed?.headline?.trim() || `${params.trip.title} 여행 결산`,
+    summary: parsed?.summary?.trim() || res.text,
+    highlights:
+      Array.isArray(parsed?.highlights) && parsed.highlights.length > 0
+        ? parsed.highlights.filter(Boolean).slice(0, 4)
+        : [`총 지출 ${formatKRW(budget.totalSpentKRW)}`],
+    spendingInsight:
+      parsed?.spendingInsight?.trim() ||
+      `총 ${params.trip.expenses.length}건의 지출이 깔끔하게 정리되었습니다.`,
+    nextTripTip:
+      parsed?.nextTripTip?.trim() ||
+      '좋았던 숙소와 맛집을 여행 메모리에 남겨두면 다음 여행에 바로 활용할 수 있어요.',
+    createdAt: new Date().toISOString(),
+    personaId: params.persona.id,
+    isDemo: false,
+  };
+}
+
+/** AI Chat with streaming + in-app action execution */
+export async function sendTravelChatWithAI(params: {
+  config: AIProviderConfig;
+  state: TravelMemoryState;
+  persona: TravelPersona;
+  priorMessages: ChatMessage[];
+  personaNameById: (id: string) => string | undefined;
+  userMessage: string;
+  imageUri?: string;
+  onDelta?: (visibleText: string) => void;
+}): Promise<ParsedTravelReply & { isDemo: boolean; streamed: boolean }> {
+  const trip =
+    params.state.trips.find((t) => t.id === params.state.activeTripId) ??
+    params.state.trips[0];
+
+  if (params.config.demoMode || !isAIConfigured(params.config)) {
+    return {
+      text: buildDemoChatReply({
+        userMessage: params.userMessage,
+        persona: params.persona,
+        trip,
+      }),
+      actions: [],
+      suggestions: ['항공·숙소 특가 타이밍 알려줘', '내 스타일 일정 팁', 'AI 키 연결 방법'],
+      isDemo: true,
+      streamed: false,
+    };
+  }
+
+  const memory = buildTravelMemoryContext(params.state);
+  const history = buildChatHistory(
+    params.priorMessages,
+    params.persona,
+    params.personaNameById
+  );
+
+  const attachments: MediaAttachment[] = [];
+  if (params.imageUri) {
+    const encoded = await readUriAsBase64(params.imageUri);
+    attachments.push({
+      kind: 'image',
+      mimeType: encoded.mimeType.startsWith('image/') ? encoded.mimeType : 'image/jpeg',
+      base64: encoded.base64,
+      label: '사용자가 보낸 여행 사진/영수증',
+    });
+  }
+
   let streamed = false;
 
   const res = await runAICompletion(params.config, {
     systemPrompt: `${params.persona.systemPrompt}
 
 ${memory}
-${timeLine}
 
-사용자의 몸 상태, 식단, 운동 일정을 기억하고 있는 전담 퍼스널 트레이너로서 캐릭터를 유지하며 대화하세요. 자세·호흡 질문에는 실행 가능한 구체적인 큐잉을 주세요.
-
-${buildCoachActionInstructions()}`,
+${buildTravelActionInstructions()}`,
     history,
     userPrompt:
       params.userMessage ||
-      (params.imageUri ? '이 사진 좀 봐줘. 음식이면 영양 분석, 운동 자세면 자세·호흡 피드백 부탁해.' : ''),
+      (params.imageUri
+        ? '이 사진 봐줘. 영수증이면 금액/항목 정리해주고, 여행 사진/메뉴판이면 추천이나 팁 알려줘.'
+        : ''),
     attachments,
     maxTokens: 2048,
-    temperature: 0.8,
+    temperature: 0.75,
     onDelta: params.onDelta
       ? (full) => {
           streamed = true;
@@ -659,5 +931,5 @@ ${buildCoachActionInstructions()}`,
       : undefined,
   });
 
-  return { ...parseCoachReply(res.text), isDemo: false, streamed };
+  return { ...parseTravelReply(res.text), isDemo: false, streamed };
 }

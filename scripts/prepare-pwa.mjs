@@ -44,7 +44,7 @@ const precacheList = Array.from(
   ])
 );
 
-const cacheVersion = `musclememory-${Date.now()}`;
+const cacheVersion = `tripmemory-${Date.now()}`;
 
 const swSource = `const CACHE_NAME = '${cacheVersion}';
 const PRECACHE_URLS = ${JSON.stringify(precacheList, null, 2)};
@@ -61,7 +61,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key.startsWith('musclememory-') && key !== CACHE_NAME)
+          .filter((key) => key.startsWith('tripmemory-') && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     )
@@ -112,10 +112,10 @@ self.addEventListener('fetch', (event) => {
 fs.writeFileSync(path.join(distDir, 'sw.js'), swSource, 'utf8');
 
 const manifest = {
-  name: 'MuscleMemory — Open-Source AI Trainer',
-  short_name: 'MuscleMemory',
+  name: 'TripMemory — BYOK AI Travel Companion',
+  short_name: 'TripMemory',
   description:
-    'Open-source BYOK/BYOA AI Personal Trainer App — Meal tracking, posture & breathing video coaching, and persona-driven workout scheduling.',
+    'Open-source BYOK/BYOA AI Travel Companion App — Prep deals, daily itinerary, live expenses & packing, and post-trip settlement & photo archive.',
   start_url: './',
   scope: './',
   display: 'standalone',
@@ -167,7 +167,7 @@ const pwaHeadTags = `
   <link rel="apple-touch-icon" href="./icon-512.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="MuscleMemory" />
+  <meta name="apple-mobile-web-app-title" content="TripMemory" />
   <meta name="mobile-web-app-capable" content="yes" />
 </head>`;
 

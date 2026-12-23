@@ -12,28 +12,29 @@ export interface AIProviderConfig {
   demoMode: boolean;
 }
 
-export type FitnessGoal = 'bulk' | 'lean_bulk' | 'cut' | 'maintain';
-export type ExperienceLevel = 'beginner' | 'intermediate' | 'advanced';
-export type BiologicalSex = 'male' | 'female' | 'unspecified';
+export type TravelPace = 'relaxed' | 'balanced' | 'packed';
+export type BudgetTier = 'budget' | 'moderate' | 'luxury';
+export type TravelInterest =
+  | 'food'
+  | 'cafe'
+  | 'nature'
+  | 'culture'
+  | 'shopping'
+  | 'photo'
+  | 'nightlife'
+  | 'activity';
 
-export interface BodyProfile {
+export interface TravelStyleProfile {
   nickname: string;
-  heightCm: number;
-  weightKg: number;
-  age: number;
-  sex: BiologicalSex;
-  goal: FitnessGoal;
-  experience: ExperienceLevel;
-  /** Body proportion / biomechanics notes e.g. "대퇴골이 길고 발목 유연성 부족" */
-  bodyNotes: string;
-  /** Injuries or pain areas e.g. "오른쪽 어깨 회전근개 불편, 허리 경미한 디스크" */
-  injuries: string;
-  /** Optional user override for daily macro targets */
-  customCalorieTarget?: number;
-  customProteinTarget?: number;
+  homeCurrency: string;
+  pace: TravelPace;
+  budgetTier: BudgetTier;
+  interests: TravelInterest[];
+  accommodationPref: string;
+  dietaryAndNotes: string;
 }
 
-export interface TrainerPersona {
+export interface TravelPersona {
   id: string;
   name: string;
   title: string;
@@ -43,112 +44,232 @@ export interface TrainerPersona {
   toneDescription: string;
   catchphrase: string;
   systemPrompt: string;
-  morningCheerTemplates: string[];
-  restDayCheerTemplate?: string;
-  eveningCheckTemplates: string[];
   isCustom?: boolean;
 }
 
-export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export type TripStage = 'prep' | 'plan' | 'live' | 'done';
 
-export interface Macros {
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-}
+export type PrepCategory = 'flight' | 'stay' | 'pass' | 'sim' | 'insurance' | 'etc';
+export type PrepStatus = 'searching' | 'watching' | 'booked';
 
-export interface MealEntry {
+export interface PrepItem {
   id: string;
-  date: string; // YYYY-MM-DD
-  slot: MealSlot;
+  category: PrepCategory;
   title: string;
-  notes?: string;
-  imageUri?: string;
-  macros: Macros;
-  coachFeedback: string;
-  createdAt: string;
-  isDemo?: boolean;
+  provider?: string;
+  estimatedKRW: number;
+  dealPriceKRW?: number;
+  actualKRW?: number;
+  isHotDeal?: boolean;
+  dealNote?: string;
+  bookingUrl?: string;
+  status: PrepStatus;
+  memo?: string;
 }
 
-export interface FormCue {
-  timestamp: string;
-  severity: 'good' | 'caution' | 'fix';
-  focus: 'posture' | 'breathing' | 'tempo';
-  observation: string;
-  correction: string;
+export interface DealAlertConfig {
+  enabled: boolean;
+  cadence: 'daily' | 'weekly';
+  /** JS day numbers: 0=Sun, 1=Mon, ..., 6=Sat */
+  weekdays: number[];
+  hour: number;
+  minute: number;
+  targetFlightKRW?: number;
 }
 
-export interface FormAnalysisRecord {
+export interface ExchangeRateCache {
+  /** Map of currency code (e.g. 'JPY') -> KRW per 1 unit of that currency */
+  ratesToKRW: Record<string, number>;
+  updatedAt: string;
+  source: string;
+}
+
+export type DestinationVibe = 'relax' | 'food_city' | 'nature' | 'budget_deal';
+
+export interface DestinationRecommendation {
   id: string;
-  date: string; // YYYY-MM-DD
-  exerciseName: string;
-  videoUri?: string;
-  thumbnailUri?: string;
-  userNotes?: string;
-  overallScore: number; // 0-100
-  postureScore: number; // 0-100
-  breathingScore: number; // 0-100
-  cues: FormCue[];
-  breathingGuide: string;
-  bodyTailoredTips: string[];
-  coachSummary: string;
-  analyzedWith: string;
-  createdAt: string;
-  isDemo?: boolean;
+  destination: string;
+  country: string;
+  currency: string;
+  recommendedNights: number;
+  estimatedTotalKRW: number;
+  flightEstimateKRW: number;
+  stayEstimateKRW: number;
+  dealHighlight: string;
+  reason: string;
+  bestFor: string;
 }
 
-/** 0 = Sunday, 1 = Monday, ..., 6 = Saturday */
-export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6;
-
-export type SplitPresetId = 'full_body' | 'upper_lower' | 'ppl' | 'four_day' | 'custom';
-
-export interface PlannedExercise {
-  id: string;
+export interface AreaRecommendation {
   name: string;
-  sets: number;
-  reps: string;
-  breathingTip: string;
+  vibe: string;
+  avgNightKRW: string;
+  pros: string;
+  cons?: string;
+}
+
+export interface DealBriefing {
+  summary: string;
+  flightRange: string;
+  stayRange: string;
+  dailyFoodBudget: string;
+  recommendedAreas?: AreaRecommendation[];
+  bestTimingTips: string[];
+  moneySavingTips: string[];
+  updatedAt: string;
+  isDemo?: boolean;
+}
+
+export type ItineraryCategory =
+  | 'spot'
+  | 'food'
+  | 'cafe'
+  | 'transit'
+  | 'stay'
+  | 'shopping'
+  | 'flight';
+
+export interface ItineraryItem {
+  id: string;
+  time: string; // e.g. '10:30'
+  title: string;
+  location?: string;
+  category: ItineraryCategory;
+  estimatedKRW?: number;
+  bookingNeeded?: boolean;
+  booked?: boolean;
+  notes?: string;
   completed?: boolean;
 }
 
-export interface DayWorkoutPlan {
-  day: DayOfWeek;
-  muscleGroup: string;
-  exercises: PlannedExercise[];
+export interface ItineraryDay {
+  dayNumber: number;
+  date: string; // YYYY-MM-DD
+  theme: string;
+  items: ItineraryItem[];
 }
 
-export interface WorkoutSchedule {
-  weeklyTargetCount: number;
-  preset: SplitPresetId;
-  activeDays: DayOfWeek[];
-  plansByDay: Record<number, DayWorkoutPlan>;
-  reminderEnabled: boolean;
-  reminderHour: number;
-  reminderMinute: number;
-  /** Proactively notify user at their learned breakfast/lunch/dinner times with menu suggestions */
-  mealReminderEnabled?: boolean;
-}
+export type ExpenseCategory =
+  | 'food'
+  | 'transit'
+  | 'stay'
+  | 'shopping'
+  | 'activity'
+  | 'flight'
+  | 'etc';
 
-export interface WorkoutLog {
+export type PaymentMethod = 'card' | 'cash' | 'ic';
+
+export interface ExpenseEntry {
   id: string;
   date: string; // YYYY-MM-DD
-  muscleGroup: string;
-  exercises: PlannedExercise[];
-  completed: boolean;
-  conditionNote?: string;
-  wasPivoted?: boolean;
-  coachCheer?: string;
-  completedAt?: string;
+  dayNumber?: number;
+  time?: string;
+  title: string;
+  category: ExpenseCategory;
+  amountOriginal: number;
+  currency: string;
+  amountKRW: number;
+  paidBy: string;
+  splitAmong: string[];
+  paymentMethod: PaymentMethod;
+  receiptImageUri?: string;
+  memo?: string;
+  createdAt: string;
+}
+
+export type PackingCategory =
+  | 'docs'
+  | 'clothes'
+  | 'electronics'
+  | 'toiletries'
+  | 'medicine'
+  | 'etc';
+
+export interface PackingItem {
+  id: string;
+  category: PackingCategory;
+  name: string;
+  quantity: number;
+  essential?: boolean;
+  packed: boolean;
+}
+
+export type PostTripCategory =
+  | 'settlement'
+  | 'photo'
+  | 'laundry'
+  | 'admin'
+  | 'review';
+
+export interface PostTripTask {
+  id: string;
+  category: PostTripCategory;
+  title: string;
+  done: boolean;
+  memo?: string;
+}
+
+export type PhotoCategory = 'scenery' | 'food' | 'people' | 'receipt' | 'etc';
+
+export interface TripPhoto {
+  id: string;
+  uri: string;
+  dayNumber?: number;
+  caption: string;
+  location?: string;
+  category: PhotoCategory;
+  isBestShot: boolean;
+  createdAt: string;
+}
+
+export interface WrapUpReport {
+  headline: string;
+  summary: string;
+  highlights: string[];
+  spendingInsight: string;
+  nextTripTip: string;
+  createdAt: string;
+  personaId: string;
+  isDemo?: boolean;
+}
+
+export interface Trip {
+  id: string;
+  title: string;
+  destination: string;
+  country: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  stage: TripStage;
+  companions: string[];
+  currency: string;
+  exchangeRateToKRW: number;
+  exchangeRateUpdatedAt?: string;
+  autoSyncExchangeRate?: boolean;
+  totalBudgetKRW: number;
+  styleNote?: string;
+  prepItems: PrepItem[];
+  dealBriefing?: DealBriefing;
+  dealAlert?: DealAlertConfig;
+  itinerary: ItineraryDay[];
+  expenses: ExpenseEntry[];
+  packingList: PackingItem[];
+  postTripTasks: PostTripTask[];
+  photos: TripPhoto[];
+  /** Transfer keys (`from->to`) marked as paid/settled by user */
+  settledTransferKeys?: string[];
+  wrapUpReport?: WrapUpReport;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ChatAppliedAction {
-  kind: 'meal' | 'workout' | 'memory' | 'today_plan' | 'weekly_plan';
+  kind: 'expense' | 'packing' | 'itinerary' | 'prep' | 'memory';
   label: string;
-  /** Id of the created meal / memory so the user can undo it */
   refId?: string;
-  /** JSON snapshot needed to undo schedule / today-routine changes */
-  undoData?: string;
+  tripId?: string;
+  dayNumber?: number;
   undone?: boolean;
 }
 
@@ -159,49 +280,26 @@ export interface ChatMessage {
   personaId: string;
   createdAt: string;
   isDemo?: boolean;
-  /** Failed AI call notices — shown but never sent back as history */
   isError?: boolean;
-  /** Local proactive check-in from the trainer */
   isCheckIn?: boolean;
-  /** User attached a photo (image itself is not persisted) */
   hasImage?: boolean;
   actions?: ChatAppliedAction[];
   suggestions?: string[];
 }
 
-export interface CoachMemory {
+export interface TravelMemoryFact {
   id: string;
   fact: string;
   createdAt: string;
 }
 
-export interface WeeklyReport {
-  id: string;
-  weekStart: string;
-  weekEnd: string;
-  workoutRate: number;
-  avgProtein: number;
-  avgCalories: number;
-  avgFormScore: number | null;
-  summary: string;
-  highlights: string[];
-  nextWeekAction: string;
-  createdAt: string;
-  personaId: string;
-  isDemo?: boolean;
-}
-
-export interface MuscleMemoryState {
-  profile: BodyProfile;
+export interface TravelMemoryState {
+  profile: TravelStyleProfile;
   selectedPersonaId: string;
-  customPersonas: TrainerPersona[];
-  schedule: WorkoutSchedule;
-  meals: MealEntry[];
-  formAnalyses: FormAnalysisRecord[];
-  workoutLogs: WorkoutLog[];
+  customPersonas: TravelPersona[];
+  trips: Trip[];
+  activeTripId: string;
   chatMessages: ChatMessage[];
-  /** Facts the trainer learned in chat and keeps remembering */
-  coachMemories: CoachMemory[];
-  weeklyReports: WeeklyReport[];
-  hasCompletedOnboarding: boolean;
+  travelMemories: TravelMemoryFact[];
+  exchangeRateCache?: ExchangeRateCache;
 }

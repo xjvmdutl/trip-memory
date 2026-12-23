@@ -1,7 +1,7 @@
 {
-  "name": "muscle-memory",
+  "name": "trip-memory",
   "version": "1.0.0",
-  "description": "Open-source BYOK/BYOA AI Personal Trainer App with zero server cost",
+  "description": "Open-source BYOK/BYOA AI Travel Companion App with zero server cost",
   "license": "MIT",
   "main": "index.ts",
   "dependencies": {

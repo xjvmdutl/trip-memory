@@ -9,27 +9,18 @@ import {
   ViewStyle,
 } from 'react-native';
 import { colors, radii, spacing } from '../../theme/tokens';
-import { TrainerPersona } from '../../types';
-import { TrainerCharacterArt, TrainerMood } from '../TrainerCharacterArt';
-import { EMOJI_RE } from '../../utils/coachChat';
+import { TravelPersona } from '../../types';
+import { TravelPersonaArt } from '../TravelPersonaArt';
+import { EMOJI_RE } from '../../utils/travelChat';
 
-/** Section titles read cleaner without decorative emoji. */
 export function stripEmoji(text: string): string {
   return text.replace(EMOJI_RE, '').replace(/\s{2,}/g, ' ').trim();
 }
 
-/**
- * Instagram-style edge-to-edge feed section separated by a crisp hairline divider.
- * No heavy rounded grey box wrappers.
- */
 export const Card: React.FC<{
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
-  /** Ignored: rendered edge-to-edge for a clean Instagram feed rhythm. */
-  accentBorder?: string;
-}> = ({ children, style }) => (
-  <View style={[styles.section, style]}>{children}</View>
-);
+}> = ({ children, style }) => <View style={[styles.section, style]}>{children}</View>;
 
 export const Button: React.FC<{
   title: string;
@@ -103,7 +94,7 @@ export const ProgressBar: React.FC<{
   max: number;
   color?: string;
   height?: number;
-}> = ({ value, max, color = colors.primary, height = 3 }) => {
+}> = ({ value, max, color = colors.primary, height = 4 }) => {
   const pct = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
   return (
     <View style={[styles.progressTrack, { height }]}>
@@ -145,17 +136,11 @@ export const Toggle: React.FC<{
 );
 
 export const PersonaAvatar: React.FC<{
-  persona: TrainerPersona;
+  persona: TravelPersona;
   size?: number;
-  mood?: TrainerMood;
   rounded?: boolean;
-}> = ({ persona, size = 44, mood = 'hype', rounded = true }) => (
-  <TrainerCharacterArt
-    persona={persona}
-    size={size}
-    mood={mood}
-    rounded={rounded}
-  />
+}> = ({ persona, size = 44, rounded = true }) => (
+  <TravelPersonaArt persona={persona} size={size} rounded={rounded} />
 );
 
 const styles = StyleSheet.create({

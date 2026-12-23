@@ -1,20 +1,20 @@
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
-import { TrainerPersona } from '../../types';
-import { cleanTextForSpeech } from '../../utils/coachChat';
+import { TravelPersona } from '../../types';
+import { cleanTextForSpeech } from '../../utils/travelChat';
 
-/** Per-trainer voice character (pitch/rate) so each persona sounds different. */
+/** Per-persona voice character (pitch/rate) so each travel mate sounds distinct. */
 const PERSONA_VOICE: Record<string, { pitch: number; rate: number }> = {
-  iron_kim: { pitch: 0.75, rate: 1.1 },
-  gentle_dajeong: { pitch: 1.3, rate: 0.95 },
-  dr_form: { pitch: 1.0, rate: 1.0 },
-  sergeant_kang: { pitch: 0.7, rate: 1.15 },
-  buddy_jinho: { pitch: 1.1, rate: 1.05 },
+  pro_j: { pitch: 1.0, rate: 1.05 },
+  deal_hunter: { pitch: 0.95, rate: 1.1 },
+  local_hana: { pitch: 1.25, rate: 0.98 },
+  chill_p: { pitch: 1.05, rate: 0.92 },
+  photo_director: { pitch: 1.15, rate: 1.0 },
 };
 
-export function speakAsTrainer(
+export function speakAsPersona(
   text: string,
-  persona: TrainerPersona,
+  persona: TravelPersona,
   callbacks: { onStart?: () => void; onDone?: () => void } = {}
 ): void {
   const clean = cleanTextForSpeech(text);

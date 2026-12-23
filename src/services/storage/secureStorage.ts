@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { AIProviderConfig, AIProviderId } from '../../types';
 
-const AI_CONFIG_KEY = 'musclememory_ai_config_v1';
+const AI_CONFIG_KEY = 'tripmemory_ai_config_v1';
 
 export const DEFAULT_MODELS: Record<AIProviderId, string> = {
   gemini: 'gemini-3.5-flash-lite',

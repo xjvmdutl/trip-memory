@@ -1,6 +1,6 @@
 import { Linking, Platform, Share } from 'react-native';
-import { MuscleMemoryState, TrainerPersona } from '../../types';
-import { buildMuscleMemoryContext } from '../../utils/memoryBuilder';
+import { TravelMemoryState, TravelPersona } from '../../types';
+import { buildTravelMemoryContext } from '../../utils/travelMemoryBuilder';
 
 export type ExternalAITarget = 'chatgpt' | 'gemini' | 'claude';
 
@@ -10,22 +10,17 @@ export interface HandoffResult {
   message: string;
 }
 
-/**
- * Compiles a complete, ready-to-paste prompt with the active trainer persona
- * and the user's MuscleMemory context so everyday users WITHOUT an API key can
- * use their existing free/subscribed ChatGPT, Gemini, or Claude app for free!
- */
 export function buildExternalPrompt(params: {
-  persona: TrainerPersona;
-  state: MuscleMemoryState;
+  persona: TravelPersona;
+  state: TravelMemoryState;
   taskTitle: string;
   taskInstruction: string;
 }): string {
-  const memory = buildMuscleMemoryContext(params.state);
+  const memory = buildTravelMemoryContext(params.state);
   return [
-    `[MuscleMemory AI 트레이너 요청 · ${params.taskTitle}]`,
+    `[TripMemory AI 여행 메이트 요청 · ${params.taskTitle}]`,
     '',
-    `### 트레이너 캐릭터 설정 (${params.persona.emoji} ${params.persona.name} - ${params.persona.title})`,
+    `### 여행 메이트 캐릭터 (${params.persona.emoji} ${params.persona.name} - ${params.persona.title})`,
     params.persona.systemPrompt,
     '',
     memory,
@@ -48,7 +43,6 @@ async function copyToClipboardIfWeb(text: string): Promise<boolean> {
 }
 
 function getTargetUrl(target: ExternalAITarget, prompt: string): string {
-  // ChatGPT and Claude support prefilled query param for concise prompts
   const encoded = encodeURIComponent(prompt.slice(0, 1800));
   switch (target) {
     case 'chatgpt':
@@ -68,15 +62,13 @@ export async function launchExternalAI(
     target === 'chatgpt' ? 'ChatGPT' : target === 'claude' ? 'Claude' : 'Gemini';
 
   if (Platform.OS !== 'web') {
-    // On mobile, open native Share sheet first so user can copy or send straight to their AI app,
-    // or open the target web/app URL directly for ChatGPT/Claude with pre-filled prompt.
     if (target === 'chatgpt' || target === 'claude') {
       try {
         await Linking.openURL(getTargetUrl(target, prompt));
         return {
           copied: false,
           opened: true,
-          message: `${targetName}에 내 체형·캐릭터 프롬프트를 담아 열었습니다!`,
+          message: `${targetName}에 내 여행 스타일·일정 프롬프트를 담아 열었습니다!`,
         };
       } catch {
         // Fallback to native Share sheet
@@ -84,13 +76,13 @@ export async function launchExternalAI(
     }
     try {
       await Share.share({
-        title: `MuscleMemory → ${targetName}`,
+        title: `TripMemory → ${targetName}`,
         message: prompt,
       });
       return {
         copied: true,
         opened: true,
-        message: `공유 시트가 열렸습니다! 복사 후 ${targetName}에 붙여넣기(영상/사진 함께 첨부) 하세요.`,
+        message: `공유 시트가 열렸습니다! 복사 후 ${targetName}에 붙여넣기 하세요.`,
       };
     } catch {
       return {
@@ -101,7 +93,6 @@ export async function launchExternalAI(
     }
   }
 
-  // Web: copy full prompt to clipboard + open target in new tab
   const copied = await copyToClipboardIfWeb(prompt);
   let opened = false;
   try {
@@ -115,7 +106,7 @@ export async function launchExternalAI(
     copied,
     opened,
     message: copied
-      ? `프롬프트를 복사하고 ${targetName}을(를) 열었습니다! (사진/영상 분석은 ${targetName} 창에 첨부 후 붙여넣기)`
+      ? `프롬프트를 복사하고 ${targetName}을(를) 열었습니다! (영수증/사진 분석은 ${targetName} 창에 첨부 후 붙여넣기)`
       : `${targetName}을(를) 열었습니다!`,
   };
 }

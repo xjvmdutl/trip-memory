@@ -1,41 +1,45 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MuscleMemoryState } from '../../types';
-import { createDefaultSchedule } from '../../utils/splits';
+import { TravelMemoryState } from '../../types';
+import { createSampleTokyoTrip } from '../../utils/tripDefaults';
 
-const STATE_KEY = 'musclememory_state_v1';
+const STATE_KEY = 'tripmemory_state_v1';
 
-export function createInitialState(): MuscleMemoryState {
+export function createInitialState(): TravelMemoryState {
+  const sampleTrip = createSampleTokyoTrip();
   return {
     profile: {
-      nickname: '회원님',
-      heightCm: 174,
-      weightKg: 72,
-      age: 29,
-      sex: 'male',
-      goal: 'lean_bulk',
-      experience: 'intermediate',
-      bodyNotes: '',
-      injuries: '',
+      nickname: '여행자',
+      homeCurrency: 'KRW',
+      pace: 'balanced',
+      budgetTier: 'moderate',
+      interests: ['food', 'cafe', 'photo'],
+      accommodationPref: '역 도보 5~7분 이내 깔끔한 호텔',
+      dietaryAndNotes: '',
     },
-    selectedPersonaId: 'iron_kim',
+    selectedPersonaId: 'pro_j',
     customPersonas: [],
-    schedule: createDefaultSchedule(),
-    meals: [],
-    formAnalyses: [],
-    workoutLogs: [],
+    trips: [sampleTrip],
+    activeTripId: sampleTrip.id,
     chatMessages: [],
-    coachMemories: [],
-    weeklyReports: [],
-    hasCompletedOnboarding: false,
+    travelMemories: [],
   };
 }
 
-export async function loadAppState(): Promise<MuscleMemoryState> {
+export async function loadAppState(): Promise<TravelMemoryState> {
   const defaults = createInitialState();
   try {
     const raw = await AsyncStorage.getItem(STATE_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<MuscleMemoryState>;
+    const parsed = JSON.parse(raw) as Partial<TravelMemoryState>;
+    const trips =
+      Array.isArray(parsed.trips) && parsed.trips.length > 0
+        ? parsed.trips
+        : defaults.trips;
+    const activeTripId =
+      parsed.activeTripId && trips.some((t) => t.id === parsed.activeTripId)
+        ? parsed.activeTripId
+        : trips[0].id;
+
     return {
       ...defaults,
       ...parsed,
@@ -43,24 +47,22 @@ export async function loadAppState(): Promise<MuscleMemoryState> {
         ...defaults.profile,
         ...(parsed.profile ?? {}),
       },
-      schedule: {
-        ...defaults.schedule,
-        ...(parsed.schedule ?? {}),
-      },
+      trips,
+      activeTripId,
     };
   } catch {
     return defaults;
   }
 }
 
-export async function saveAppState(state: MuscleMemoryState): Promise<void> {
+export async function saveAppState(state: TravelMemoryState): Promise<void> {
   await AsyncStorage.setItem(STATE_KEY, JSON.stringify(state));
 }
 
-export function exportBackupJson(state: MuscleMemoryState): string {
+export function exportBackupJson(state: TravelMemoryState): string {
   return JSON.stringify(
     {
-      app: 'MuscleMemory',
+      app: 'TripMemory',
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
       data: state,
@@ -70,17 +72,26 @@ export function exportBackupJson(state: MuscleMemoryState): string {
   );
 }
 
-export function parseBackupJson(jsonText: string): MuscleMemoryState {
+export function parseBackupJson(jsonText: string): TravelMemoryState {
   const parsed = JSON.parse(jsonText) as {
     app?: string;
-    data?: Partial<MuscleMemoryState>;
+    data?: Partial<TravelMemoryState>;
   };
 
   if (!parsed || typeof parsed !== 'object' || !parsed.data) {
-    throw new Error('올바른 MuscleMemory 백업 JSON 형식이 아닙니다.');
+    throw new Error('올바른 TripMemory 백업 JSON 형식이 아닙니다.');
   }
 
   const defaults = createInitialState();
+  const trips =
+    Array.isArray(parsed.data.trips) && parsed.data.trips.length > 0
+      ? parsed.data.trips
+      : defaults.trips;
+  const activeTripId =
+    parsed.data.activeTripId && trips.some((t) => t.id === parsed.data?.activeTripId)
+      ? parsed.data.activeTripId
+      : trips[0].id;
+
   return {
     ...defaults,
     ...parsed.data,
@@ -88,9 +99,7 @@ export function parseBackupJson(jsonText: string): MuscleMemoryState {
       ...defaults.profile,
       ...(parsed.data.profile ?? {}),
     },
-    schedule: {
-      ...defaults.schedule,
-      ...(parsed.data.schedule ?? {}),
-    },
+    trips,
+    activeTripId,
   };
 }

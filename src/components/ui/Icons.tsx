@@ -14,10 +14,10 @@ import Svg, {
 import { colors } from '../../theme/tokens';
 
 export type IconName =
-  | 'home'
-  | 'meals'
-  | 'form'
-  | 'schedule'
+  | 'prep'
+  | 'plan'
+  | 'live'
+  | 'done'
   | 'chat'
   | 'settings'
   | 'camera'
@@ -27,7 +27,6 @@ export type IconName =
   | 'send'
   | 'volume'
   | 'volumeOff'
-  | 'bookmark'
   | 'refresh'
   | 'chevronRight'
   | 'chevronLeft'
@@ -37,12 +36,17 @@ export type IconName =
   | 'check'
   | 'close'
   | 'trash'
-  | 'play'
-  | 'bell'
   | 'sparkles'
-  | 'key'
   | 'share'
-  | 'video';
+  | 'star'
+  | 'externalLink'
+  | 'luggage'
+  | 'wallet'
+  | 'users'
+  | 'tag'
+  | 'calendar'
+  | 'mapPin'
+  | 'bell';
 
 interface IconProps {
   name: IconName;
@@ -52,10 +56,6 @@ interface IconProps {
   strokeWidth?: number;
 }
 
-/**
- * Crisp inline SVG icons (Instagram-style thin outline / solid active).
- * Zero external font assets so icons always render reliably on iOS, Android, and Web/PWA.
- */
 export const Icon: React.FC<IconProps> = ({
   name,
   size = 22,
@@ -63,14 +63,15 @@ export const Icon: React.FC<IconProps> = ({
   filled = false,
   strokeWidth = 1.85,
 }) => {
-  const sw = filled ? 1.6 : strokeWidth;
+  const sw = filled ? 1.7 : strokeWidth;
 
   switch (name) {
-    case 'home':
+    case 'prep':
+      // Paper plane / Flight icon
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
           <Path
-            d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z"
+            d="M21 3L10 14M21 3l-6.5 18-3.8-7.2L3.5 10 21 3Z"
             fill={filled ? color : 'none'}
             stroke={color}
             strokeWidth={sw}
@@ -80,71 +81,8 @@ export const Icon: React.FC<IconProps> = ({
         </Svg>
       );
 
-    case 'meals':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M4 11h16a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7Z"
-            fill={filled ? color : 'none'}
-            stroke={color}
-            strokeWidth={sw}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <Path
-            d="M8 20h8M8 7.5c0-1.1.7-1.6.7-2.5M12 7.5c0-1.1.7-1.6.7-2.5M16 7.5c0-1.1.7-1.6.7-2.5"
-            stroke={color}
-            strokeWidth={sw}
-            strokeLinecap="round"
-          />
-        </Svg>
-      );
-
-    case 'form':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Rect
-            x="3"
-            y="3"
-            width="18"
-            height="18"
-            rx="5"
-            fill={filled ? color : 'none'}
-            stroke={color}
-            strokeWidth={sw}
-          />
-          <Line
-            x1="3"
-            y1="8.5"
-            x2="21"
-            y2="8.5"
-            stroke={filled ? colors.bg : color}
-            strokeWidth={sw}
-          />
-          <Line
-            x1="9"
-            y1="3"
-            x2="11"
-            y2="8.5"
-            stroke={filled ? colors.bg : color}
-            strokeWidth={sw}
-          />
-          <Line
-            x1="15"
-            y1="3"
-            x2="17"
-            y2="8.5"
-            stroke={filled ? colors.bg : color}
-            strokeWidth={sw}
-          />
-          <Polygon
-            points="10,12 16,15 10,18"
-            fill={filled ? colors.bg : color}
-          />
-        </Svg>
-      );
-
-    case 'schedule':
+    case 'plan':
+      // Calendar / Itinerary icon
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
           <Rect
@@ -167,13 +105,53 @@ export const Icon: React.FC<IconProps> = ({
           />
           <Line x1="8" y1="2.5" x2="8" y2="6" stroke={color} strokeWidth={sw} strokeLinecap="round" />
           <Line x1="16" y1="2.5" x2="16" y2="6" stroke={color} strokeWidth={sw} strokeLinecap="round" />
-          <Polyline
-            points="9,15 11.2,17.2 15.5,12.8"
+          <Line x1="7.5" y1="13.5" x2="16.5" y2="13.5" stroke={filled ? colors.bg : color} strokeWidth={sw} strokeLinecap="round" />
+          <Line x1="7.5" y1="17" x2="13" y2="17" stroke={filled ? colors.bg : color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
+
+    case 'live':
+      // Compass / Active travel icon
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle
+            cx="12"
+            cy="12"
+            r="9"
+            fill={filled ? color : 'none'}
+            stroke={color}
+            strokeWidth={sw}
+          />
+          <Polygon
+            points="15.5,8.5 13.5,13.5 8.5,15.5 10.5,10.5"
+            fill={filled ? colors.bg : 'none'}
             stroke={filled ? colors.bg : color}
             strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+
+    case 'done':
+      // Check-badge / Wrap-up archive icon
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect
+            x="3.5"
+            y="4"
+            width="17"
+            height="16"
+            rx="4"
+            fill={filled ? color : 'none'}
+            stroke={color}
+            strokeWidth={sw}
+          />
+          <Polyline
+            points="8.2,12.2 10.8,14.8 16,9.4"
+            stroke={filled ? colors.bg : color}
+            strokeWidth={sw + 0.2}
             strokeLinecap="round"
             strokeLinejoin="round"
-            fill="none"
           />
         </Svg>
       );
@@ -248,14 +226,6 @@ export const Icon: React.FC<IconProps> = ({
         </Svg>
       );
 
-    case 'video':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Rect x="3" y="6" width="13" height="12" rx="2.5" stroke={color} strokeWidth={sw} />
-          <Path d="M16 10l5-2.8v9.6L16 14v-4Z" stroke={color} strokeWidth={sw} strokeLinejoin="round" />
-        </Svg>
-      );
-
     case 'mic':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -287,12 +257,7 @@ export const Icon: React.FC<IconProps> = ({
     case 'volume':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M11 5L6.5 9H3.5v6h3L11 19V5Z"
-            stroke={color}
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
+          <Path d="M11 5L6.5 9H3.5v6h3L11 19V5Z" stroke={color} strokeWidth={sw} strokeLinejoin="round" />
           <Path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke={color} strokeWidth={sw} strokeLinecap="round" />
         </Svg>
       );
@@ -300,27 +265,9 @@ export const Icon: React.FC<IconProps> = ({
     case 'volumeOff':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M11 5L6.5 9H3.5v6h3L11 19V5Z"
-            stroke={color}
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
+          <Path d="M11 5L6.5 9H3.5v6h3L11 19V5Z" stroke={color} strokeWidth={sw} strokeLinejoin="round" />
           <Line x1="16" y1="9.5" x2="21" y2="14.5" stroke={color} strokeWidth={sw} strokeLinecap="round" />
           <Line x1="21" y1="9.5" x2="16" y2="14.5" stroke={color} strokeWidth={sw} strokeLinecap="round" />
-        </Svg>
-      );
-
-    case 'bookmark':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M6 4h12v17l-6-4.2L6 21V4Z"
-            fill={filled ? color : 'none'}
-            stroke={color}
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
         </Svg>
       );
 
@@ -395,21 +342,6 @@ export const Icon: React.FC<IconProps> = ({
         </Svg>
       );
 
-    case 'play':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Polygon points="7,5 19,12 7,19" fill={color} />
-        </Svg>
-      );
-
-    case 'bell':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 18h15L18 15.5Z" stroke={color} strokeWidth={sw} strokeLinejoin="round" />
-          <Path d="M9.8 20.5a2.4 2.4 0 0 0 4.4 0" stroke={color} strokeWidth={sw} strokeLinecap="round" />
-        </Svg>
-      );
-
     case 'sparkles':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -422,27 +354,105 @@ export const Icon: React.FC<IconProps> = ({
         </Svg>
       );
 
-    case 'key':
-      return (
-        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Circle cx="8.5" cy="12" r="4" stroke={color} strokeWidth={sw} />
-          <Path d="M12.5 12H21M18 12v3M21 12v2.5" stroke={color} strokeWidth={sw} strokeLinecap="round" />
-        </Svg>
-      );
-
     case 'share':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
           <Path d="M12 15V4M8 8l4-4 4 4M5 14v5a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-5" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
       );
+
+    case 'star':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Polygon
+            points="12,3 14.9,8.9 21.4,9.8 16.7,14.4 17.8,20.8 12,17.7 6.2,20.8 7.3,14.4 2.6,9.8 9.1,8.9"
+            fill={filled ? color : 'none'}
+            stroke={color}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+
+    case 'externalLink':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M14 4h6v6M10 14L20 4M18 14v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19V8a1.5 1.5 0 0 1 1.5-1.5H10" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+
+    case 'luggage':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="6" y="7" width="12" height="13" rx="2.5" stroke={color} strokeWidth={sw} />
+          <Path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M9 20v1.5M15 20v1.5" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
+
+    case 'wallet':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="3.5" y="6" width="17" height="13" rx="2.8" stroke={color} strokeWidth={sw} />
+          <Path d="M15 12.5h5.5M5 6l11-2.5L17 6" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+
+    case 'users':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="9" cy="8.5" r="3" stroke={color} strokeWidth={sw} />
+          <Path d="M3.5 19c1-2.8 3-4.2 5.5-4.2s4.5 1.4 5.5 4.2" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+          <Circle cx="16.5" cy="9.5" r="2.3" stroke={color} strokeWidth={sw} />
+          <Path d="M16.5 14.8c2 0 3.4 1 4 3.2" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
+
+    case 'tag':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M4 12.2V5.5A1.5 1.5 0 0 1 5.5 4h6.7l7.8 7.8a1.5 1.5 0 0 1 0 2.1l-6.1 6.1a1.5 1.5 0 0 1-2.1 0L4 12.2Z" stroke={color} strokeWidth={sw} strokeLinejoin="round" />
+          <Circle cx="8.8" cy="8.8" r="1.2" fill={color} />
+        </Svg>
+      );
+
+    case 'calendar':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="3.5" y="5" width="17" height="15.5" rx="3" stroke={color} strokeWidth={sw} />
+          <Line x1="3.5" y1="10" x2="20.5" y2="10" stroke={color} strokeWidth={sw} />
+          <Line x1="8" y1="3" x2="8" y2="6.5" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+          <Line x1="16" y1="3" x2="16" y2="6.5" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
+
+    case 'mapPin':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M12 21s-6.5-5.6-6.5-11A6.5 6.5 0 1 1 18.5 10c0 5.4-6.5 11-6.5 11Z"
+            stroke={color}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <Circle cx="12" cy="10" r="2.2" stroke={color} strokeWidth={sw} />
+        </Svg>
+      );
+
+    case 'bell':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 18h15L18 15.5Z"
+            stroke={color}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <Path d="M9.8 20.5a2.4 2.4 0 0 0 4.4 0" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
   }
 };
 
-/**
- * Instagram-style circular gradient Story Ring.
- * Active rings display the signature warm-magenta-indigo gradient; inactive show a clean muted hairline.
- */
 export const StoryRing: React.FC<{
   size: number;
   active?: boolean;
@@ -456,23 +466,27 @@ export const StoryRing: React.FC<{
     <View style={[ringStyles.wrap, { width: ringSize, height: ringSize }]}>
       <Svg width={ringSize} height={ringSize} style={StyleSheet.absoluteFill}>
         <Defs>
-          <LinearGradient id="igStoryGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-            <Stop offset="0%" stopColor="#FEDA75" />
-            <Stop offset="32%" stopColor="#FA7E1E" />
-            <Stop offset="65%" stopColor="#D62976" />
-            <Stop offset="100%" stopColor="#4F5BD5" />
+          <LinearGradient id="tmRingGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+            <Stop offset="0%" stopColor="#38BDF8" />
+            <Stop offset="50%" stopColor="#0095F6" />
+            <Stop offset="100%" stopColor="#A855F7" />
           </LinearGradient>
         </Defs>
         <Circle
           cx={ringSize / 2}
           cy={ringSize / 2}
           r={r}
-          stroke={active ? 'url(#igStoryGrad)' : colors.surfaceBorder}
+          stroke={active ? 'url(#tmRingGrad)' : colors.surfaceBorder}
           strokeWidth={stroke}
           fill="none"
         />
       </Svg>
-      <View style={[ringStyles.inner, { width: size + 2, height: size + 2, borderRadius: (size + 2) / 2 }]}>
+      <View
+        style={[
+          ringStyles.inner,
+          { width: size + 2, height: size + 2, borderRadius: (size + 2) / 2 },
+        ]}
+      >
         {children}
       </View>
     </View>
