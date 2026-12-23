@@ -160,7 +160,7 @@ export const TripSwitcherBar: React.FC<TripSwitcherBarProps> = ({ onNavigateTab 
           }}
           style={styles.leftPicker}
         >
-          <Text style={styles.tripTitle} numberOfLines={1}>
+          <Text style={styles.tripTitle} numberOfLines={2}>
             {activeTrip.title}
           </Text>
           <Icon name="chevronDown" size={16} color={colors.textSecondary} />
@@ -178,6 +178,8 @@ export const TripSwitcherBar: React.FC<TripSwitcherBarProps> = ({ onNavigateTab 
               openCreateForm();
               setModalOpen(true);
             }}
+            accessibilityLabel="새 여행 만들기"
+            accessibilityRole="button"
             style={styles.plusBtn}
             hitSlop={8}
           >
@@ -435,8 +437,8 @@ const styles = StyleSheet.create({
   },
   tripTitle: {
     color: colors.white,
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '700',
     letterSpacing: -0.4,
     flexShrink: 1,
   },

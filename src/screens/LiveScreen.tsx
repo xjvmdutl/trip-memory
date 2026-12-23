@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Image,
-  ImageBackground,
   Modal,
   Pressable,
   ScrollView,
@@ -27,7 +26,7 @@ import {
 import { formatDateKey } from '../utils/date';
 import { computeTripBudgetIntelligence } from '../utils/tripAnalytics';
 import { EXPENSE_CATEGORY_LABELS, PACKING_CATEGORY_LABELS } from '../utils/tripDefaults';
-import { getCategoryPhoto, getDestinationPhoto } from '../utils/travelPhotos';
+import { getCategoryPhoto } from '../utils/travelPhotos';
 import { AppTab, TripSwitcherBar } from '../components/TripSwitcherBar';
 import { Button, ProgressBar } from '../components/ui/Primitives';
 import { Icon } from '../components/ui/Icons';
@@ -110,11 +109,6 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
     [activeTrip.expenses, activeTrip.totalBudgetKRW]
   );
   const pace = useMemo(() => computeTripBudgetIntelligence(activeTrip), [activeTrip]);
-  const heroPhoto = useMemo(
-    () => getDestinationPhoto(activeTrip.destination, activeTrip.country),
-    [activeTrip.destination, activeTrip.country]
-  );
-
   const packedCount = useMemo(
     () => activeTrip.packingList.filter((p) => p.packed).length,
     [activeTrip.packingList]
@@ -262,53 +256,47 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
       >
         {/* Visual Wallet Hero */}
         <View style={styles.topSection}>
-          <ImageBackground
-            source={{ uri: heroPhoto }}
-            style={styles.walletCard}
-            imageStyle={{ borderRadius: 22 }}
-          >
-            <View style={styles.walletScrim}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={styles.walletLabel}>남은 여행 예산</Text>
-                {activeTrip.currency !== 'KRW' ? (
-                  <Pressable
-                    onPress={() => refreshExchangeRates(true)}
-                    disabled={isRefreshingRates}
-                    style={styles.ratePill}
-                    hitSlop={6}
-                  >
-                    <Text style={styles.ratePillText}>
-                      {isRefreshingRates
-                        ? '환율 갱신...'
-                        : `1 ${activeTrip.currency} = ${activeTrip.exchangeRateToKRW}원 ↻`}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              <Text style={styles.walletBig}>
-                {budget.remainingKRW < 0 ? '-' : ''}
-                {formatKRW(Math.abs(budget.remainingKRW))}
-              </Text>
-
-              <View style={{ gap: 6 }}>
-                <ProgressBar
-                  value={budget.totalSpentKRW}
-                  max={Math.max(1, activeTrip.totalBudgetKRW)}
-                  color={budget.overBudget ? colors.danger : colors.white}
-                  height={4}
-                />
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Text style={styles.walletSub}>
-                    총 지출 {formatKRW(budget.totalSpentKRW)}
+          <View style={styles.walletCard}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={styles.walletLabel}>남은 여행 예산</Text>
+              {activeTrip.currency !== 'KRW' ? (
+                <Pressable
+                  onPress={() => refreshExchangeRates(true)}
+                  disabled={isRefreshingRates}
+                  style={styles.ratePill}
+                  hitSlop={6}
+                >
+                  <Text style={styles.ratePillText}>
+                    {isRefreshingRates
+                      ? '환율 갱신...'
+                      : `1 ${activeTrip.currency} = ${activeTrip.exchangeRateToKRW}원 ↻`}
                   </Text>
-                  <Text style={styles.walletSub}>
-                    하루 권장 {formatKRW(pace.dailyAllowanceKRW)}
-                  </Text>
-                </View>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <Text style={styles.walletBig}>
+              {budget.remainingKRW < 0 ? '-' : ''}
+              {formatKRW(Math.abs(budget.remainingKRW))}
+            </Text>
+
+            <View style={{ gap: 6 }}>
+              <ProgressBar
+                value={budget.totalSpentKRW}
+                max={Math.max(1, activeTrip.totalBudgetKRW)}
+                color={budget.overBudget ? colors.danger : colors.accent}
+                height={4}
+              />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={styles.walletSub}>
+                  총 지출 {formatKRW(budget.totalSpentKRW)}
+                </Text>
+                <Text style={styles.walletSub}>
+                  하루 권장 {formatKRW(pace.dailyAllowanceKRW)}
+                </Text>
               </View>
             </View>
-          </ImageBackground>
+          </View>
 
           {/* 2 Big Friendly Action Buttons */}
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -369,14 +357,14 @@ export const LiveScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                     style={styles.feedThumb}
                   />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.feedTitle} numberOfLines={1}>
+                    <Text style={styles.feedTitle} numberOfLines={2}>
                       {e.title}
                     </Text>
                     <Text style={styles.feedSub}>
                       {EXPENSE_CATEGORY_LABELS[e.category]} · {e.paidBy} 결제
                     </Text>
                   </View>
-                  <View style={{ alignItems: 'flex-end', marginRight: 6 }}>
+                  <View style={{ alignItems: 'flex-end', marginRight: 2 }}>
                     <Text style={styles.feedAmt}>{formatKRW(e.amountKRW)}</Text>
                     {e.currency !== 'KRW' ? (
                       <Text style={styles.feedOrig}>
@@ -659,14 +647,10 @@ const styles = StyleSheet.create({
   content: { paddingBottom: 32, gap: 14 },
   topSection: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: 12 },
   walletCard: {
-    height: 176,
+    minHeight: 176,
+    gap: 18,
     borderRadius: 22,
-    overflow: 'hidden',
-    backgroundColor: colors.surfaceElevated,
-  },
-  walletScrim: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.52)',
+    backgroundColor: '#102A43',
     padding: 18,
     justifyContent: 'space-between',
   },
@@ -718,7 +702,7 @@ const styles = StyleSheet.create({
   feedCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 9,
     backgroundColor: colors.surfaceSheet,
     padding: 10,
     borderRadius: 16,

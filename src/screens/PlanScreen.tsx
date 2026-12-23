@@ -1,3 +1,4 @@
+import { PhotoShade } from '../components/ui/PhotoShade';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
@@ -191,11 +192,12 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
               style={styles.banner}
               imageStyle={{ borderRadius: 20 }}
             >
+              <PhotoShade />
               <View style={styles.bannerScrim}>
                 <View style={styles.bannerTop}>
                   <View style={styles.glassPill}>
                     <Text style={styles.glassText}>
-                      Day {activeDay.dayNumber} · {formatShortDate(activeDay.date)}
+                      {activeDay.dayNumber}일차 · {formatShortDate(activeDay.date)}
                     </Text>
                   </View>
                   {dayRouteUrl ? (
@@ -227,7 +229,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                       style={[styles.dayPill, active && styles.dayPillActive]}
                     >
                       <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
-                        Day {d.dayNumber}
+                        {d.dayNumber}일차
                       </Text>
                     </Pressable>
                   );
@@ -237,7 +239,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                     onPress={() => setSelectedDayNum(unbooked[0].dayNumber)}
                     style={styles.warnPill}
                   >
-                    <Text style={styles.warnPillText}>예약필요 {unbooked.length}</Text>
+                    <Text style={styles.warnPillText}>예약 {unbooked.length}건</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -252,7 +254,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
               >
                 <Icon name="sparkles" size={17} color={colors.primary} />
                 <Text style={styles.quickActionText}>
-                  {generating ? '짜는 중...' : 'AI 자동 짜기'}
+                  {generating ? '짜는 중...' : 'AI 일정'}
                 </Text>
               </Pressable>
               <Pressable
@@ -262,7 +264,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                 }}
                 style={styles.quickActionBtn}
               >
-                <Text style={styles.quickActionText}>☔ 플랜 B</Text>
+                <Text style={styles.quickActionText}>대안 일정</Text>
               </Pressable>
               <Pressable
                 onPress={() => setSheet('add')}
@@ -281,7 +283,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
             {activeDay.items.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyTitle}>아직 일정이 비어 있어요</Text>
-                <Text style={styles.emptySub}>위에서 ‘AI 자동 짜기’를 눌러 바로 채워보세요</Text>
+                <Text style={styles.emptySub}>위에서 ‘AI 일정’를 눌러 바로 채워보세요</Text>
               </View>
             ) : (
               activeDay.items.map((item) => (
@@ -294,7 +296,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                   style={[styles.placeCard, item.completed && { opacity: 0.55 }]}
                 >
                   <Image
-                    source={{ uri: getCategoryPhoto(item.category) }}
+                    source={{ uri: item.category === 'spot' ? heroPhoto : getCategoryPhoto(item.category) }}
                     style={styles.placeThumb}
                   />
 
@@ -331,7 +333,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                         styles.placeTitle,
                         item.completed && { textDecorationLine: 'line-through' },
                       ]}
-                      numberOfLines={1}
+                      numberOfLines={2}
                     >
                       {item.title}
                     </Text>
@@ -351,7 +353,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                         </Text>
                       </Pressable>
                       {item.estimatedKRW ? (
-                        <Text style={styles.costText}>{formatKRW(item.estimatedKRW)}</Text>
+                        <Text style={styles.costText} numberOfLines={1}>{formatKRW(item.estimatedKRW)}</Text>
                       ) : null}
                     </View>
                   </View>
@@ -385,7 +387,7 @@ export const PlanScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>☔ 플랜 B (대체 코스)</Text>
+              <Text style={styles.modalTitle}>대안 일정 (대체 코스)</Text>
               <Pressable onPress={() => setSheet(null)} hitSlop={8}>
                 <Icon name="close" size={20} color={colors.textSecondary} />
               </Pressable>
@@ -638,14 +640,13 @@ const styles = StyleSheet.create({
   content: { paddingBottom: 32, gap: 16 },
   topSection: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: 12 },
   banner: {
-    height: 146,
+    minHeight: 146,
     borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: colors.surfaceElevated,
   },
   bannerScrim: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.44)',
     padding: 16,
     justifyContent: 'space-between',
   },
@@ -668,7 +669,7 @@ const styles = StyleSheet.create({
   glassText: { color: colors.white, fontSize: 11, fontWeight: '700' },
   bannerTheme: { color: colors.white, fontSize: 20, fontWeight: '800', letterSpacing: -0.4 },
   dayPill: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: radii.full,
     backgroundColor: colors.surfaceSheet,
@@ -723,14 +724,14 @@ const styles = StyleSheet.create({
   placeCat: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
   bookBadge: { fontSize: 11, fontWeight: '700' },
   placeTitle: { color: colors.white, fontSize: 15, fontWeight: '700' },
-  mapText: { color: colors.primary, fontSize: 12, fontWeight: '600' },
-  costText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  mapText: { flexShrink: 1, color: colors.primary, fontSize: 12, fontWeight: '600' },
+  costText: { flexShrink: 0, color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
   checkCircle: {
     width: 26,
     height: 26,
     borderRadius: 13,
     borderWidth: 1.8,
-    borderColor: colors.surfaceMuted,
+    borderColor: colors.textMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },

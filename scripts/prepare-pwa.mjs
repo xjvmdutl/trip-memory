@@ -138,7 +138,7 @@ fs.writeFileSync(
   'utf8'
 );
 
-let html = fs.readFileSync(indexPath, 'utf8');
+let html = fs.readFileSync(indexPath, 'utf8').replace('<html lang="en">', '<html lang="ko">');
 
 // Rewrite root-relative paths to relative paths so GitHub Pages /<repo>/ works cleanly
 html = html.replace(/src="\/_expo\//g, 'src="./_expo/');
@@ -158,6 +158,8 @@ const pwaHeadTags = `
       color: #F5F5F5;
     }
     body {
+      word-break: keep-all;
+      overflow-wrap: anywhere;
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
       box-sizing: border-box;

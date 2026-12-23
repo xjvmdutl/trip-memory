@@ -1,3 +1,4 @@
+import { PhotoShade } from '../components/ui/PhotoShade';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
@@ -31,7 +32,7 @@ import {
   WEEKDAY_LABELS,
 } from '../services/notifications/dealAlertService';
 import { formatKRW, getCurrencyPreset } from '../utils/currency';
-import { addDays, formatDateKey, getTripNightsAndDays } from '../utils/date';
+import { addDays, formatDateKey, formatShortDate, getTripNightsAndDays } from '../utils/date';
 import { buildMapSearchUrl, buildPlaceQuery, isDomesticTrip } from '../utils/mapLinks';
 import { computeTripBudgetIntelligence } from '../utils/tripAnalytics';
 import { buildDealSearchLinks, PREP_CATEGORY_LABELS } from '../utils/tripDefaults';
@@ -288,6 +289,7 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
             style={styles.heroCard}
             imageStyle={styles.heroImg}
           >
+            <PhotoShade />
             <View style={styles.heroScrim}>
               <View style={styles.heroTopRow}>
                 <View style={styles.heroGlassPill}>
@@ -297,7 +299,7 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                 </View>
                 <View style={styles.heroGlassPill}>
                   <Text style={styles.heroPillText}>
-                    확정 {bookedCount}/{activeTrip.prepItems.length}
+                    {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
                   </Text>
                 </View>
               </View>
@@ -309,9 +311,9 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                   {formatKRW(intel.projectedTotalKRW)}
                 </Text>
                 <ProgressBar
-                  value={bookedCount}
-                  max={Math.max(1, activeTrip.prepItems.length)}
-                  color={colors.white}
+                  value={intel.projectedTotalKRW}
+                  max={Math.max(1, activeTrip.totalBudgetKRW)}
+                  color={intel.projectedTotalKRW > activeTrip.totalBudgetKRW ? colors.warning : colors.accent}
                   height={4}
                 />
               </View>
@@ -325,7 +327,7 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
               style={styles.quickActionBtn}
             >
               <Icon name="sparkles" size={18} color={colors.primary} />
-              <Text style={styles.quickActionText}>특가·동네</Text>
+              <Text style={styles.quickActionText}>특가 정보</Text>
             </Pressable>
             <Pressable
               onPress={() => setSheet('alert')}
@@ -350,10 +352,67 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
           </View>
         </View>
 
-        {/* 2. "어디로 갈까?" Visual Photo Carousel */}
+        {/* Visual Prep Feed Cards */}
         <View style={styles.block}>
           <View style={styles.blockHeader}>
-            <Text style={styles.blockTitle}>어디로 갈까?</Text>
+            <Text style={styles.blockTitle}>예약 체크</Text>
+            <Text style={styles.blockSub}>확정 {bookedCount} / {activeTrip.prepItems.length}</Text>
+          </View>
+
+          <View style={styles.feedList}>
+            {activeTrip.prepItems.map((item) => {
+              const st = STATUS_META[item.status];
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => {
+                    setSelectedItem(item);
+                    setSheet('editItem');
+                  }}
+                  style={styles.feedCard}
+                >
+                  <Image
+                    source={{ uri: getCategoryPhoto(item.category) }}
+                    style={styles.feedThumb}
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={styles.feedHeader}>
+                      <Text style={styles.feedCat}>{PREP_CATEGORY_LABELS[item.category]}</Text>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          updatePrepItem(item.id, { status: st.next });
+                        }}
+                        style={[styles.statusBadge, { backgroundColor: st.bg }]}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${item.title} 예약 상태 변경, 현재 ${st.label}`}
+                      >
+                        <Text style={[styles.statusBadgeText, { color: st.color }]}>{st.label}</Text>
+                      </Pressable>
+                    </View>
+                    <Text style={styles.feedTitle} numberOfLines={2}>
+                      {item.title}
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                      <Text style={styles.feedPrice}>
+                        {formatKRW(item.actualKRW ?? item.estimatedKRW)}
+                      </Text>
+                      {item.dealPriceKRW && item.status !== 'booked' ? (
+                        <Text style={styles.feedDeal}>특가 {formatKRW(item.dealPriceKRW)}</Text>
+                      ) : null}
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* "다음 여행지" Visual Photo Carousel */}
+        <View style={styles.block}>
+          <View style={styles.blockHeader}>
+            <Text style={styles.blockTitle}>다음 여행지</Text>
             <Pressable onPress={() => setSheet('discover')} hitSlop={8}>
               <Text style={styles.linkText}>AI 맞춤 추천 ›</Text>
             </Pressable>
@@ -375,6 +434,7 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
                   style={styles.spotPhoto}
                   imageStyle={{ borderRadius: 18 }}
                 >
+                  <PhotoShade />
                   <View style={styles.spotScrim}>
                     <View style={styles.spotTagPill}>
                       <Text style={styles.spotTagText}>{spot.tag}</Text>
@@ -391,60 +451,6 @@ export const PrepScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
               </Pressable>
             ))}
           </ScrollView>
-        </View>
-
-        {/* 3. Visual Prep Feed Cards */}
-        <View style={styles.block}>
-          <View style={styles.blockHeader}>
-            <Text style={styles.blockTitle}>예약 체크</Text>
-            <Text style={styles.blockSub}>탭해서 확정가 · 메모 입력</Text>
-          </View>
-
-          <View style={styles.feedList}>
-            {activeTrip.prepItems.map((item) => {
-              const st = STATUS_META[item.status];
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => {
-                    setSelectedItem(item);
-                    setSheet('editItem');
-                  }}
-                  style={styles.feedCard}
-                >
-                  <Image
-                    source={{ uri: getCategoryPhoto(item.category) }}
-                    style={styles.feedThumb}
-                  />
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <Text style={styles.feedCat}>{PREP_CATEGORY_LABELS[item.category]}</Text>
-                    <Text style={styles.feedTitle} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Text style={styles.feedPrice}>
-                        {formatKRW(item.actualKRW ?? item.estimatedKRW)}
-                      </Text>
-                      {item.dealPriceKRW && item.status !== 'booked' ? (
-                        <Text style={styles.feedDeal}>특가 {formatKRW(item.dealPriceKRW)}</Text>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      updatePrepItem(item.id, { status: st.next });
-                    }}
-                    style={[styles.statusBadge, { backgroundColor: st.bg }]}
-                    hitSlop={6}
-                  >
-                    <Text style={[styles.statusBadgeText, { color: st.color }]}>{st.label}</Text>
-                  </Pressable>
-                </Pressable>
-              );
-            })}
-          </View>
         </View>
       </ScrollView>
 
@@ -881,7 +887,7 @@ const styles = StyleSheet.create({
   content: { paddingBottom: 32, gap: 22 },
   sectionPad: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: 12 },
   heroCard: {
-    height: 196,
+    minHeight: 196,
     borderRadius: 22,
     overflow: 'hidden',
     backgroundColor: colors.surfaceElevated,
@@ -889,7 +895,6 @@ const styles = StyleSheet.create({
   heroImg: { borderRadius: 22 },
   heroScrim: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.42)',
     padding: 18,
     justifyContent: 'space-between',
   },
@@ -927,10 +932,9 @@ const styles = StyleSheet.create({
   linkText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   carouselPad: { paddingHorizontal: spacing.lg, gap: 12 },
   spotCard: { width: 158, height: 204, borderRadius: 18, overflow: 'hidden' },
-  spotPhoto: { flex: 1 },
+  spotPhoto: { flex: 1, backgroundColor: colors.surfaceElevated },
   spotScrim: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.38)',
     padding: 12,
     justifyContent: 'space-between',
   },
@@ -960,11 +964,12 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.surfaceElevated,
   },
+  feedHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   feedCat: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
   feedTitle: { color: colors.white, fontSize: 14, fontWeight: '700' },
   feedPrice: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
   feedDeal: { color: colors.warning, fontSize: 12, fontWeight: '700' },
-  statusBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radii.full },
+  statusBadge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: radii.full },
   statusBadgeText: { fontSize: 11, fontWeight: '700' },
   modalBackdrop: {
     flex: 1,

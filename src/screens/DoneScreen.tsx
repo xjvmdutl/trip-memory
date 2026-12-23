@@ -1,3 +1,4 @@
+import { PhotoShade } from '../components/ui/PhotoShade';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
@@ -161,10 +162,11 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
             style={styles.cover}
             imageStyle={{ borderRadius: 22 }}
           >
+            <PhotoShade />
             <View style={styles.coverScrim}>
               <Text style={styles.coverTag}>여행 기록</Text>
               <View>
-                <Text style={styles.coverTitle}>{activeTrip.destination} 완주 ✨</Text>
+                <Text style={styles.coverTitle}>{activeTrip.destination} 여행</Text>
                 <Text style={styles.coverSub}>
                   총 {formatKRW(budget.totalSpentKRW)} · 1인 {formatKRW(perPerson)} · 사진{' '}
                   {activeTrip.photos.length}장
@@ -217,10 +219,10 @@ export const DoneScreen: React.FC<{ onNavigate: (tab: AppTab) => void }> = ({ on
             </View>
 
             {filteredPhotos.length === 0 ? (
-              <Pressable onPress={handlePickPhotos} style={styles.photoEmpty}>
+              <Pressable onPress={bestOnly ? () => setBestOnly(false) : handlePickPhotos} style={styles.photoEmpty}>
                 <Icon name="image" size={30} color={colors.textMuted} />
-                <Text style={styles.emptyTitle}>여행 사진을 올려보세요</Text>
-                <Text style={styles.emptySub}>인스타처럼 모아보고 ★ 베스트컷만 골라둘 수 있어요</Text>
+                <Text style={styles.emptyTitle}>{bestOnly ? '아직 베스트컷이 없어요' : '첫 여행 사진을 추가해 보세요'}</Text>
+                <Text style={styles.emptySub}>사진에 별을 눌러 베스트컷을 모아보세요</Text>
               </Pressable>
             ) : (
               <View style={styles.igGrid}>
@@ -453,14 +455,13 @@ const styles = StyleSheet.create({
   content: { paddingBottom: 32, gap: 16 },
   topSection: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: 12 },
   cover: {
-    height: 168,
+    minHeight: 168,
     borderRadius: 22,
     overflow: 'hidden',
     backgroundColor: colors.surfaceElevated,
   },
   coverScrim: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.44)',
     padding: 18,
     justifyContent: 'space-between',
   },

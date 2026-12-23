@@ -69,7 +69,7 @@ const AppShell: React.FC = () => {
                 <Icon
                   name={tab.icon}
                   size={22}
-                  color={active ? colors.white : colors.textMuted}
+                  color={active ? colors.accent : colors.textMuted}
                   filled={active}
                 />
                 <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
@@ -134,11 +134,11 @@ const styles = StyleSheet.create({
   },
   tabLabel: {
     color: colors.textMuted,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '500',
   },
   tabLabelActive: {
-    color: colors.white,
+    color: colors.accent,
     fontWeight: '600',
   },
   loadingScreen: {

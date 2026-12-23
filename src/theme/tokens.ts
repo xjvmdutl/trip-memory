@@ -1,13 +1,13 @@
 export const colors = {
   bg: '#000000',
   surface: '#000000',
-  surfaceSheet: '#121212',
+  surfaceSheet: '#14161A',
   surfaceElevated: '#1C1C1E',
   surfaceMuted: '#262626',
   surfaceBorder: '#262626',
   text: '#F5F5F5',
   textSecondary: '#A8A8A8',
-  textMuted: '#737373',
+  textMuted: '#999DA6',
   primary: '#0095F6', // Instagram blue — clean primary action
   primaryDark: '#0074CC',
   primarySoft: 'rgba(0, 149, 246, 0.14)',
